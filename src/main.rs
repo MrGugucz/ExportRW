@@ -816,6 +816,29 @@ fn run_cli(raw: &[String]) -> i32 {
     0
 }
 
+/// Výchozí písma egui nemají některé symboly (např. „⊘“, „→“) a ukazují místo nich čtvereček.
+/// Doplníme proto systémová písma Windows jako záložní – použijí se jen pro chybějící znaky.
+fn install_fallback_fonts(ctx: &egui::Context) {
+    let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
+    let mut fonts = egui::FontDefinitions::default();
+    let mut added = Vec::new();
+    for (name, file) in [("segoe_ui_symbol", "seguisym.ttf"), ("segoe_ui", "segoeui.ttf")] {
+        if let Ok(data) = std::fs::read(PathBuf::from(&windir).join("Fonts").join(file)) {
+            fonts.font_data.insert(name.to_owned(), std::sync::Arc::new(egui::FontData::from_owned(data)));
+            added.push(name.to_owned());
+        }
+    }
+    if added.is_empty() {
+        return;
+    }
+    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+        if let Some(list) = fonts.families.get_mut(&family) {
+            list.extend(added.iter().cloned());
+        }
+    }
+    ctx.set_fonts(fonts);
+}
+
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(|s| s == "--dump").unwrap_or(false) && args.len() >= 2 {
@@ -851,6 +874,9 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "TS Classic – export objektů z trati",
         options,
-        Box::new(|_cc| Ok(Box::new(App::new()))),
+        Box::new(|cc| {
+            install_fallback_fonts(&cc.egui_ctx);
+            Ok(Box::new(App::new()))
+        }),
     )
 }
