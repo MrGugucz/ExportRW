@@ -18,7 +18,9 @@ když sedí její podpis (Ed25519).
 1. Vyberte trať a co analyzovat: **celou trať**, nebo **jen scénáře** (lokomotivy a vozy,
    všechny scénáře nebo jeden vybraný) → **Analyzovat**.
 2. Zkontrolujte tabulku (✔ kopíruje se, ✖ DLC, ? asi DLC kvůli archivu `.ap`).
-3. **Exportovat a zabalit do ZIP**. ZIP jde rozbalit přímo do složky RailWorks.
+3. Složky, které nechcete kopírovat (např. neveřejné objekty), odškrtněte ve sloupci
+   **Kopírovat**. Volba se pamatuje v `vynechane_slozky.txt` vedle programu.
+4. **Exportovat a zabalit do ZIP**. ZIP jde rozbalit přímo do složky RailWorks.
 
 ### Doplnění chybějících objektů z jiného PC
 1. Na PC, kterému objekty chybí: analýza → **Uložit seznam chybějících** (soubor `.json`).

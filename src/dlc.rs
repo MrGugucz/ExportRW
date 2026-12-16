@@ -91,15 +91,37 @@ impl Rules {
     }
 }
 
-/// Složky s archivy .ap, u kterých uživatel výslovně potvrdil, že NEJDE o DLC.
+pub const EXCLUDED_FILE: &str = "vynechane_slozky.txt";
+
+/// Zapamatovaný seznam složek (Poskytovatel\Produkt) v textovém souboru vedle programu.
+/// Používá se pro potvrzený freeware i pro složky, které uživatel nechce kopírovat.
 #[derive(Clone, Debug, Default)]
 pub struct Whitelist {
     set: BTreeSet<String>,
+    file: &'static str,
+    header: &'static str,
 }
 
 impl Whitelist {
+    /// Složky s archivy .ap, u kterých uživatel výslovně potvrdil, že NEJDE o DLC.
     pub fn load() -> Whitelist {
-        let path = config_dir().join(WHITELIST_FILE);
+        Self::load_file(
+            WHITELIST_FILE,
+            "# Složky s archivy .ap, u kterých uživatel potvrdil, že NEJSOU DLC (freeware).\r\n",
+        )
+    }
+
+    /// Složky, které uživatel nechce kopírovat (např. neveřejné objekty).
+    pub fn load_excluded() -> Whitelist {
+        Self::load_file(
+            EXCLUDED_FILE,
+            "# Složky, které se NEKOPÍRUJÍ (vynechané uživatelem, např. neveřejné objekty).\r\n\
+             # Jedna složka na řádek ve tvaru Poskytovatel\\Produkt.\r\n",
+        )
+    }
+
+    fn load_file(file: &'static str, header: &'static str) -> Whitelist {
+        let path = config_dir().join(file);
         let mut set = BTreeSet::new();
         if let Ok(b) = fs::read(&path) {
             for line in crate::xml::decode_text(&b).lines() {
@@ -109,7 +131,7 @@ impl Whitelist {
                 }
             }
         }
-        Whitelist { set }
+        Whitelist { set, file, header }
     }
 
     pub fn contains(&self, provider: &str, product: &str) -> bool {
@@ -123,14 +145,15 @@ impl Whitelist {
         } else {
             self.set.remove(&k);
         }
-        let mut out = String::from(
-            "# Složky s archivy .ap, u kterých uživatel potvrdil, že NEJSOU DLC (freeware).\r\n",
-        );
+        if self.file.is_empty() {
+            return;
+        }
+        let mut out = String::from(self.header);
         for s in &self.set {
             out.push_str(s);
             out.push_str("\r\n");
         }
-        let _ = fs::write(config_dir().join(WHITELIST_FILE), out);
+        let _ = fs::write(config_dir().join(self.file), out);
     }
 }
 

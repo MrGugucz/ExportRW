@@ -55,6 +55,8 @@ struct App {
     out_dir: String,
     rules: dlc::Rules,
     whitelist: dlc::Whitelist,
+    /// složky, které uživatel nechce kopírovat
+    excluded: dlc::Whitelist,
     analysis: Option<Analysis>,
     busy: bool,
     progress: (String, f32),
@@ -90,6 +92,7 @@ impl App {
             out_dir: out,
             rules: dlc::Rules::load(),
             whitelist: dlc::Whitelist::load(),
+            excluded: dlc::Whitelist::load_excluded(),
             analysis: None,
             busy: false,
             progress: (String::new(), 0.0),
@@ -507,6 +510,7 @@ impl App {
             });
 
             let mut toggles: Vec<(usize, bool)> = Vec::new();
+            let mut excl_toggles: Vec<(usize, bool)> = Vec::new();
             let mut do_export = false;
             let mut do_save_list = false;
             if let Some(a) = &self.analysis {
@@ -527,18 +531,23 @@ impl App {
                 let copy_bytes: u64 =
                     a.products.iter().filter(|p| p.status() == Status::Copy).map(|p| p.export_size(self.only_needed).1).sum();
                 ui.label(format!(
-                    "Přečteno {} souborů trati a {} objektů.  Ke kopírování: {} složek ({}).  DLC: {}.  Podezření na DLC: {}.  Chybí: {}.",
+                    "Přečteno {} souborů trati a {} objektů.  Ke kopírování: {} složek ({}).  Vynecháno vámi: {}.  DLC: {}.  Podezření na DLC: {}.  Chybí: {}.",
                     a.route_files_scanned,
                     a.blueprints_scanned,
                     count(Status::Copy),
                     fmt_size(copy_bytes),
+                    count(Status::Excluded),
                     count(Status::KnownDlc),
                     count(Status::SuspectedDlc),
                     count(Status::NotInstalled)
                 ));
                 let h = (ui.available_height() - 130.0).max(120.0);
                 egui::ScrollArea::vertical().max_height(h).auto_shrink([false, true]).show(ui, |ui| {
-                    egui::Grid::new("res").striped(true).num_columns(5).spacing([14.0, 4.0]).show(ui, |ui| {
+                    egui::Grid::new("res").striped(true).num_columns(6).spacing([14.0, 4.0]).show(ui, |ui| {
+                        ui.strong("Kopírovat").on_hover_text(
+                            "Odškrtněte složky, které nechcete kopírovat (např. neveřejné objekty). \
+                             Volba se zapamatuje i pro další tratě.",
+                        );
                         ui.strong("Stav");
                         ui.strong("Složka");
                         ui.strong("Objektů");
@@ -546,8 +555,17 @@ impl App {
                         ui.strong("Poznámka");
                         ui.end_row();
                         for (i, p) in a.products.iter().enumerate() {
+                            if matches!(p.status(), Status::Copy | Status::Excluded | Status::SuspectedDlc) {
+                                let mut c = !p.excluded;
+                                if ui.checkbox(&mut c, "").changed() {
+                                    excl_toggles.push((i, c));
+                                }
+                            } else {
+                                ui.label("");
+                            }
                             let (txt, col) = match p.status() {
                                 Status::Copy => ("✔ kopíruje se", Color32::from_rgb(60, 170, 80)),
+                                Status::Excluded => ("⊘ vynecháno vámi", Color32::from_rgb(150, 110, 200)),
                                 Status::KnownDlc => ("✖ DLC", Color32::from_rgb(220, 60, 40)),
                                 Status::SuspectedDlc => ("? asi DLC (.ap)", Color32::from_rgb(230, 150, 30)),
                                 Status::NotInstalled => ("– chybí", Color32::GRAY),
@@ -649,6 +667,17 @@ impl App {
             }
             if do_save_list {
                 self.save_list();
+            }
+            if !excl_toggles.is_empty() {
+                // bez přeřazení – řádek zůstane na místě, ať se dá kliknout zpět
+                if let Some(a) = &mut self.analysis {
+                    for (i, copy) in excl_toggles {
+                        let p = &mut a.products[i];
+                        p.excluded = !copy;
+                        self.excluded.set(&p.provider, &p.product, !copy);
+                    }
+                }
+                self.last_export = None;
             }
             if !toggles.is_empty() {
                 if let Some(a) = &mut self.analysis {

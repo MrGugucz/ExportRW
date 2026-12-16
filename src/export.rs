@@ -157,6 +157,17 @@ pub fn readme(a: &Analysis, o: &ExportOptions, route_copied: bool, files: u64, b
         l("  (žádné)");
     }
 
+    let excluded: Vec<_> = group(Status::Excluded).collect();
+    if !excluded.is_empty() {
+        l("");
+        l("--------------------------------------------------------------------------");
+        l(" 1b) VYNECHÁNO na přání uživatele (např. neveřejné objekty) – nezkopírováno");
+        l("--------------------------------------------------------------------------");
+        for p in excluded {
+            l(&format!("  {}   (použito objektů: {})", p.rel(), p.blueprints.len()));
+        }
+    }
+
     l("");
     l("--------------------------------------------------------------------------");
     l(" 2) NEPOUŽITÉ – DLC / oficiální nebo placený obsah (nikdy se nekopíruje)");

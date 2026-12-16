@@ -342,6 +342,8 @@ pub fn detect_railworks() -> Option<PathBuf> {
 pub enum Status {
     /// Bude zkopírováno.
     Copy,
+    /// Uživatel ji nechce kopírovat (např. neveřejné objekty).
+    Excluded,
     /// Archiv .ap – pravděpodobně DLC, nekopíruje se (uživatel může potvrdit freeware).
     SuspectedDlc,
     /// Na seznamu DLC / oficiální obsah – nikdy se nekopíruje.
@@ -364,6 +366,8 @@ pub struct ProductEntry {
     pub known_dlc: Option<String>,
     pub has_ap: bool,
     pub confirmed_free: bool,
+    /// Uživatel ji vyřadil z kopírování (zapamatováno v vynechane_slozky.txt).
+    pub excluded: bool,
     /// Používá ji přímo trať (jinak jen jako závislost jiného objektu).
     pub direct: bool,
     pub blueprints: BTreeSet<String>,
@@ -389,6 +393,8 @@ impl ProductEntry {
         } else if self.missing.len() == self.blueprints.len() && self.needed.is_empty() && !self.has_ap {
             // složka existuje, ale žádný z použitých objektů v ní není
             Status::NotInstalled
+        } else if self.excluded {
+            Status::Excluded
         } else if self.has_ap && !self.confirmed_free {
             Status::SuspectedDlc
         } else {
@@ -567,6 +573,7 @@ impl<'a> Ctx<'a> {
             product_aps: Vec::new(),
             known_dlc,
             has_ap: false,
+            excluded: false,
             direct: false,
             blueprints: BTreeSet::new(),
             missing: Vec::new(),
@@ -1031,6 +1038,10 @@ pub fn resolve_refs(
         parse_errors: errors,
         from_list,
     };
+    let excluded = Whitelist::load_excluded();
+    for p in &mut a.products {
+        p.excluded = excluded.contains(&p.provider, &p.product);
+    }
     a.sort();
     progress("Analýza dokončena.", 1.0);
     Ok(a)

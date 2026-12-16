@@ -40,7 +40,7 @@ impl MissingList {
             .iter()
             .map(|p| match p.status() {
                 Status::NotInstalled => p.blueprints.len(),
-                Status::Copy | Status::SuspectedDlc => p.missing.len(),
+                Status::Copy | Status::Excluded | Status::SuspectedDlc => p.missing.len(),
                 Status::KnownDlc | Status::Unused => 0,
             })
             .sum()
@@ -53,7 +53,7 @@ impl MissingList {
         for p in &a.products {
             let bps: Vec<String> = match p.status() {
                 Status::NotInstalled => p.blueprints.iter().cloned().collect(),
-                Status::Copy | Status::SuspectedDlc => p.missing.clone(),
+                Status::Copy | Status::Excluded | Status::SuspectedDlc => p.missing.clone(),
                 Status::KnownDlc | Status::Unused => Vec::new(),
             };
             if bps.is_empty() {
