@@ -1,4 +1,4 @@
-﻿//! Načtení trati, sběr odkazů na objekty (blueprinty) a analýza složek v Assets.
+//! Načtení trati, sběr odkazů na objekty (blueprinty) a analýza složek v Assets.
 
 use crate::dlc::{self, Rules, Whitelist};
 use crate::serz::{self, Visitor};
@@ -421,11 +421,13 @@ impl ProductEntry {
 pub struct Analysis {
     pub railworks: PathBuf,
     pub route: RouteInfo,
-    pub include_scenarios: bool,
+    pub scope: Scope,
     pub products: Vec<ProductEntry>,
     pub route_files_scanned: usize,
     pub blueprints_scanned: usize,
     pub parse_errors: Vec<(String, String)>,
+    /// Some = analýza podle importovaného seznamu chybějících objektů (doplnění pro jiné PC).
+    pub from_list: Option<ListSource>,
 }
 
 impl Analysis {
@@ -759,7 +761,7 @@ impl<'a> Ctx<'a> {
     }
 }
 
-fn scan_route_file(path: &Path, include_scenarios: bool, out: &mut RefSet) -> Result<(), String> {
+fn scan_route_file(path: &Path, dir_rel: &str, scope: &Scope, out: &mut RefSet) -> Result<(), String> {
     if ext_lc(path) == "ap" {
         let f = File::open(path).map_err(|e| e.to_string())?;
         let mut z = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
@@ -769,7 +771,9 @@ fn scan_route_file(path: &Path, include_scenarios: bool, out: &mut RefSet) -> Re
             if !(n.ends_with(".bin") || n.ends_with(".xml")) {
                 continue;
             }
-            if !include_scenarios && n.starts_with("scenarios\\") {
+            // cesta položky relativně k trati (archiv může ležet i ve složce scénáře)
+            let rel = if dir_rel.is_empty() { n.clone() } else { format!("{dir_rel}\\{n}") };
+            if !scope.allows(&rel) {
                 continue;
             }
             let mut buf = Vec::new();
@@ -782,10 +786,69 @@ fn scan_route_file(path: &Path, include_scenarios: bool, out: &mut RefSet) -> Re
     parse_refs(&data, "", "", out, None)
 }
 
+/// Co se z trati čte.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Scope {
+    /// Celá trať (scenerie, sítě, terén) + volitelně scénáře.
+    Route { include_scenarios: bool },
+    /// Jen scénáře – tedy lokomotivy a vozy. `only` = (GUID, název) jednoho scénáře, None = všechny.
+    Scenarios { only: Option<(String, String)> },
+}
+
+impl Scope {
+    /// Patří soubor (relativní cesta v trati, malými písmeny, se zpětnými lomítky) do rozsahu?
+    pub fn allows(&self, rel_lc: &str) -> bool {
+        let in_scen = rel_lc.starts_with("scenarios\\");
+        match self {
+            Scope::Route { include_scenarios } => *include_scenarios || !in_scen,
+            Scope::Scenarios { only: None } => in_scen,
+            Scope::Scenarios { only: Some((g, _)) } => rel_lc.starts_with(&format!("scenarios\\{}\\", g.to_lowercase())),
+        }
+    }
+    pub fn scenarios_only(&self) -> bool {
+        matches!(self, Scope::Scenarios { .. })
+    }
+    pub fn describe(&self) -> String {
+        match self {
+            Scope::Route { include_scenarios: true } => "celá trať včetně vozidel ze scénářů".into(),
+            Scope::Route { include_scenarios: false } => "celá trať bez scénářů".into(),
+            Scope::Scenarios { only: None } => "jen scénáře (lokomotivy a vozy), všechny".into(),
+            Scope::Scenarios { only: Some((_, n)) } => format!("jen scénář „{n}“ (lokomotivy a vozy)"),
+        }
+    }
+}
+
+/// Scénáře trati: (GUID, název), seřazené podle názvu.
+pub fn list_scenarios(route: &RouteInfo) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let Ok(rd) = fs::read_dir(route.dir.join("Scenarios")) else { return out };
+    for e in rd.flatten() {
+        let dir = e.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let guid = e.file_name().to_string_lossy().to_string();
+        let props = dir.join("ScenarioProperties.xml");
+        let data = if props.is_file() {
+            fs::read(&props).ok()
+        } else {
+            read_from_aps(&ap_files_in(&dir), "scenarioproperties.xml")
+        };
+        let has_scenario = data.is_some() || dir.join("Scenario.bin").is_file();
+        if !has_scenario {
+            continue;
+        }
+        let name = data.and_then(|d| route_name(&d)).unwrap_or_else(|| guid.clone());
+        out.push((guid, name));
+    }
+    out.sort_by_key(|(_, n)| n.to_lowercase());
+    out
+}
+
 pub fn analyze(
     rw: &Path,
     route: &RouteInfo,
-    include_scenarios: bool,
+    scope: &Scope,
     rules: &Rules,
     wl: &Whitelist,
     progress: Progress,
@@ -793,21 +856,25 @@ pub fn analyze(
     progress("Hledám soubory trati…", 0.0);
     let mut all = Vec::new();
     walk_files(&route.dir, &mut all);
-    let files: Vec<PathBuf> = all
+    // (soubor, jeho složka relativně k trati – pro filtrování položek uvnitř .ap)
+    let files: Vec<(PathBuf, String)> = all
         .into_iter()
         .filter(|p| matches!(ext_lc(p).as_str(), "bin" | "xml" | "ap"))
-        .filter(|p| {
-            include_scenarios
-                || !p
-                    .strip_prefix(&route.dir)
-                    .ok()
-                    .and_then(|r| r.components().next())
-                    .map(|c| c.as_os_str().to_string_lossy().eq_ignore_ascii_case("Scenarios"))
-                    .unwrap_or(false)
+        .filter_map(|p| {
+            let rel = norm_path(&p.strip_prefix(&route.dir).ok()?.to_string_lossy());
+            if ext_lc(&p) == "ap" || scope.allows(&rel) {
+                Some((p, parent_of(&rel).to_string()))
+            } else {
+                None
+            }
         })
         .collect();
     if files.is_empty() {
-        return Err("Ve složce trati nejsou žádné čitelné soubory.".into());
+        return Err(if scope.scenarios_only() {
+            "Trať nemá žádné scénáře (nebo vybraný scénář nemá soubory).".into()
+        } else {
+            "Ve složce trati nejsou žádné čitelné soubory.".into()
+        });
     }
 
     // 1) paralelní čtení souborů trati
@@ -822,8 +889,8 @@ pub fn analyze(
                 sc.spawn(move || {
                     let mut rs = RefSet::default();
                     let mut errs = Vec::new();
-                    for f in files.iter().skip(t).step_by(threads) {
-                        if let Err(e) = scan_route_file(f, include_scenarios, &mut rs) {
+                    for (f, dir_rel) in files.iter().skip(t).step_by(threads) {
+                        if let Err(e) = scan_route_file(f, dir_rel, scope, &mut rs) {
                             errs.push((f.display().to_string(), e));
                         }
                         let d = done.fetch_add(1, Ordering::Relaxed) + 1;
@@ -846,8 +913,32 @@ pub fn analyze(
         refs.merge(rs);
         errors.extend(e);
     }
+    resolve_refs(rw, route.clone(), scope.clone(), refs, total, errors, rules, wl, progress, None)
+}
 
-    // 2) složky v Assets + rekurzivní závislosti objektů a jejich souborů
+/// Odkud pochází seznam objektů, když se analyzuje podle importovaného seznamu z jiného PC.
+#[derive(Clone, Debug)]
+pub struct ListSource {
+    pub created: String,
+    pub app_version: String,
+    pub objects: usize,
+    pub scope_desc: String,
+}
+
+/// Fáze 2: najde složky v Assets, projde objekty i jejich závislosti a soubory.
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_refs(
+    rw: &Path,
+    route: RouteInfo,
+    scope: Scope,
+    refs: RefSet,
+    total: usize,
+    mut errors: Vec<(String, String)>,
+    rules: &Rules,
+    wl: &Whitelist,
+    progress: Progress,
+    from_list: Option<ListSource>,
+) -> Result<Analysis, String> {
     progress("Analyzuji složky v Assets…", 0.5);
     let mut ctx = Ctx::new(rw.join("Assets"), rules, wl);
     let direct: Vec<_> = refs.map.into_values().collect();
@@ -932,12 +1023,13 @@ pub fn analyze(
     errors.extend(ctx.errors);
     let mut a = Analysis {
         railworks: rw.to_path_buf(),
-        route: route.clone(),
-        include_scenarios,
+        route,
+        scope,
         products: ctx.products.into_values().collect(),
         route_files_scanned: total,
         blueprints_scanned: scanned,
         parse_errors: errors,
+        from_list,
     };
     a.sort();
     progress("Analýza dokončena.", 1.0);

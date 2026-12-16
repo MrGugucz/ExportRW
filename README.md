@@ -15,9 +15,15 @@ Program po spuštění sám kontroluje nové verze. Aktualizace se nainstaluje j
 když sedí její podpis (Ed25519).
 
 ## Použití
-1. Vyberte trať → **Analyzovat trať**.
+1. Vyberte trať a co analyzovat: **celou trať**, nebo **jen scénáře** (lokomotivy a vozy,
+   všechny scénáře nebo jeden vybraný) → **Analyzovat**.
 2. Zkontrolujte tabulku (✔ kopíruje se, ✖ DLC, ? asi DLC kvůli archivu `.ap`).
 3. **Exportovat a zabalit do ZIP**. ZIP jde rozbalit přímo do složky RailWorks.
+
+### Doplnění chybějících objektů z jiného PC
+1. Na PC, kterému objekty chybí: analýza → **Uložit seznam chybějících** (soubor `.json`).
+2. Seznam přeneste na PC, které objekty má, a dejte **Načíst seznam z jiného PC**.
+3. Export obsahuje jen objekty ze seznamu, které tento PC má (DLC nikdy).
 
 Seznam blokovaného DLC je v `dlc_seznam.txt` vedle programu a dá se doplnit.
 

@@ -1,6 +1,6 @@
 //! Kopírování povolených složek, zápis README a zabalení do ZIP.
 
-use crate::scan::{walk_files, Analysis, Progress, Status};
+use crate::scan::{walk_files, Analysis, Progress, Scope, Status};
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -48,7 +48,7 @@ pub fn fmt_size(b: u64) -> String {
     }
 }
 
-fn now_string() -> String {
+pub fn now_string() -> String {
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as i64;
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);
@@ -66,7 +66,7 @@ fn now_string() -> String {
     format!("{d}. {m}. {y} {:02}:{:02} UTC", rem / 3600, (rem % 3600) / 60)
 }
 
-fn sanitize(s: &str) -> String {
+pub fn sanitize(s: &str) -> String {
     let t: String = s
         .chars()
         .map(|c| if c.is_alphanumeric() || " -_.()".contains(c) { c } else { '_' })
@@ -92,17 +92,30 @@ pub fn readme(a: &Analysis, o: &ExportOptions, route_copied: bool, files: u64, b
     l(&format!("Trať:            {}", a.route.name));
     l(&format!("GUID trati:      {}", a.route.guid));
     l(&format!("Vytvořeno:       {}", now_string()));
-    l(&format!("Scénáře:         {}", if a.include_scenarios { "započítány (vozidla ze scénářů)" } else { "nezapočítány" }));
-    l(&format!(
-        "Samotná trať:    {}",
-        if route_copied {
-            "přiložena (Content\\Routes\\GUID)"
-        } else if o.include_route && a.route.official {
-            "NEPŘILOŽENA – trať je oficiální/DLC"
-        } else {
-            "nepřiložena"
+    if let Some(src) = &a.from_list {
+        l("Typ exportu:     DOPLNĚNÍ podle seznamu chybějících objektů z jiného PC");
+        l(&format!(
+            "Seznam:          {} objektů, vytvořen {} (verze programu {})",
+            src.objects, src.created, src.app_version
+        ));
+        if !src.scope_desc.is_empty() {
+            l(&format!("Rozsah na PC 1:  {}", src.scope_desc));
         }
-    ));
+        l("                 Obsahuje jen ty objekty, které tento PC má (a nejsou DLC).");
+    } else {
+        l(&format!("Rozsah:          {}", a.scope.describe()));
+        let what = if a.scope.scenarios_only() { "Soubory scénářů" } else { "Samotná trať" };
+        l(&format!(
+            "{what}: {}",
+            if route_copied {
+                "přiloženy (Content\\Routes\\GUID…)"
+            } else if o.include_route && a.route.official {
+                "NEPŘILOŽENY – trať je oficiální/DLC"
+            } else {
+                "nepřiloženy"
+            }
+        ));
+    }
     l(&format!(
         "Režim:           {}",
         if o.only_needed { "jen potřebné soubory použitých objektů" } else { "celé složky" }
@@ -180,7 +193,11 @@ pub fn readme(a: &Analysis, o: &ExportOptions, route_copied: bool, files: u64, b
 
     l("");
     l("--------------------------------------------------------------------------");
-    l(" 4) CHYBĚJÍCÍ – trať je používá, ale ve vašich Assets nejsou");
+    l(if a.from_list.is_some() {
+        " 4) CHYBĚJÍCÍ – jsou na seznamu, ale nemá je ani tento PC"
+    } else {
+        " 4) CHYBĚJÍCÍ – trať je používá, ale ve vašich Assets nejsou"
+    });
     l("--------------------------------------------------------------------------");
     any = false;
     for p in group(Status::NotInstalled) {
@@ -238,15 +255,20 @@ pub fn readme(a: &Analysis, o: &ExportOptions, route_copied: bool, files: u64, b
     l("--------------------------------------------------------------------------");
     l(" Jak to funguje");
     l("--------------------------------------------------------------------------");
-    l(&format!(
-        "  Program přečetl {} souborů trati (dlaždice scenerie, sítě tratí a silnic,",
-        a.route_files_scanned
-    ));
-    l("  terén, nastavení trati a scénáře) a z nich všechny odkazy na objekty");
-    l(&format!(
-        "  (Poskytovatel\\Produkt\\Blueprint). Pak prošel {} blueprintů objektů a",
-        a.blueprints_scanned
-    ));
+    if a.from_list.is_some() {
+        l("  Program načetl seznam objektů, které na jiném PC chybí, a dohledal je");
+        l(&format!("  v Assets tohoto PC. Prošel {} blueprintů objektů a", a.blueprints_scanned));
+    } else {
+        l(&format!(
+            "  Program přečetl {} souborů trati (dlaždice scenerie, sítě tratí a silnic,",
+            a.route_files_scanned
+        ));
+        l("  terén, nastavení trati a scénáře) a z nich všechny odkazy na objekty");
+        l(&format!(
+            "  (Poskytovatel\\Produkt\\Blueprint). Pak prošel {} blueprintů objektů a",
+            a.blueprints_scanned
+        ));
+    }
     l("  doplnil i jejich závislosti (zvuky, kabiny, podvozky, …) z jiných složek.");
     if o.only_needed {
         l("  Režim: JEN POTŘEBNÉ SOUBORY. Zkopírovány jsou blueprinty použitých objektů");
@@ -282,7 +304,7 @@ fn unique(base: &Path, name: &str, ext: &str) -> PathBuf {
 
 pub fn export(a: &Analysis, o: &ExportOptions, progress: Progress) -> Result<ExportResult, String> {
     fs::create_dir_all(&o.out_dir).map_err(|e| format!("Nelze vytvořit výstupní složku: {e}"))?;
-    let base = format!("{}_objekty", sanitize(&a.route.name));
+    let base = format!("{}_{}", sanitize(&a.route.name), if a.from_list.is_some() { "doplneni" } else if a.scope.scenarios_only() { "vozidla" } else { "objekty" });
     let folder = unique(&o.out_dir, &base, "");
     let zip_name = folder.file_name().unwrap().to_string_lossy().to_string();
     let zip_path = unique(&o.out_dir, &zip_name, ".zip");
@@ -326,13 +348,23 @@ pub fn export(a: &Analysis, o: &ExportOptions, progress: Progress) -> Result<Exp
             }
         }
     }
-    let route_copied = o.include_route && !a.route.official;
+    // Trať, nebo jen složka scénářů / jednoho scénáře (nikdy u oficiální/DLC trati ani u seznamu).
+    let route_copied = o.include_route && !a.route.official && a.from_list.is_none();
     if route_copied {
+        let (src_dir, dst_dir) = {
+            let dst = folder.join("Content").join("Routes").join(&a.route.guid);
+            match &a.scope {
+                Scope::Route { .. } => (a.route.dir.clone(), dst),
+                Scope::Scenarios { only: None } => (a.route.dir.join("Scenarios"), dst.join("Scenarios")),
+                Scope::Scenarios { only: Some((g, _)) } => {
+                    (a.route.dir.join("Scenarios").join(g), dst.join("Scenarios").join(g))
+                }
+            }
+        };
         let mut files = Vec::new();
-        walk_files(&a.route.dir, &mut files);
-        let dst_dir = folder.join("Content").join("Routes").join(&a.route.guid);
+        walk_files(&src_dir, &mut files);
         for f in files {
-            let rel = f.strip_prefix(&a.route.dir).unwrap().to_path_buf();
+            let rel = f.strip_prefix(&src_dir).unwrap().to_path_buf();
             let size = f.metadata().map(|m| m.len()).unwrap_or(0);
             jobs.push(Job { dst: dst_dir.join(rel), src: f, size });
         }

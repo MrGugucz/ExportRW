@@ -2,6 +2,7 @@
 
 mod dlc;
 mod export;
+mod list;
 mod scan;
 mod serz;
 mod update;
@@ -9,7 +10,7 @@ mod xml;
 
 use eframe::egui::{self, Color32, RichText};
 use export::{fmt_size, ExportOptions, ExportResult};
-use scan::{Analysis, RouteInfo, Status};
+use scan::{Analysis, RouteInfo, Scope, Status};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
@@ -40,6 +41,13 @@ struct App {
     rw_path: String,
     routes: Vec<RouteInfo>,
     sel: Option<usize>,
+    /// true = analyzovat jen scénáře (lokomotivy a vozy)
+    scen_mode: bool,
+    scenarios: Vec<(String, String)>,
+    /// None = všechny scénáře
+    scen_sel: Option<usize>,
+    /// zpráva o uložení seznamu chybějících objektů
+    list_saved: Option<String>,
     include_scenarios: bool,
     include_route: bool,
     delete_folder: bool,
@@ -71,6 +79,10 @@ impl App {
             rw_path: rw,
             routes: Vec::new(),
             sel: None,
+            scen_mode: false,
+            scenarios: Vec::new(),
+            scen_sel: None,
+            list_saved: None,
             include_scenarios: true,
             include_route: false,
             delete_folder: false,
@@ -95,6 +107,7 @@ impl App {
     fn load_routes(&mut self) {
         self.routes = scan::list_routes(&PathBuf::from(&self.rw_path));
         self.sel = if self.routes.is_empty() { None } else { Some(0) };
+        self.load_scenarios();
         self.analysis = None;
         self.error = if self.rw_path.is_empty() {
             Some("Nenašel jsem instalaci RailWorks – vyberte ji ručně.".into())
@@ -184,11 +197,88 @@ impl App {
         });
     }
 
+    fn load_scenarios(&mut self) {
+        self.scenarios = self.sel.map(|i| scan::list_scenarios(&self.routes[i])).unwrap_or_default();
+        self.scen_sel = None;
+    }
+
+    fn scope(&self) -> Scope {
+        if self.scen_mode {
+            Scope::Scenarios { only: self.scen_sel.and_then(|i| self.scenarios.get(i).cloned()) }
+        } else {
+            Scope::Route { include_scenarios: self.include_scenarios }
+        }
+    }
+
+    /// PC 1: uloží seznam objektů, které tady chybí, pro druhý PC.
+    fn save_list(&mut self) {
+        let Some(a) = &self.analysis else { return };
+        let l = list::MissingList::from_analysis(a);
+        let name = format!("{}_chybi.json", export::sanitize(&a.route.name));
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Uložit seznam chybějících objektů")
+            .add_filter("Seznam objektů (JSON)", &["json"])
+            .set_file_name(&name)
+            .save_file()
+        else {
+            return;
+        };
+        match l.save(&path) {
+            Ok(()) => {
+                self.error = None;
+                self.list_saved = Some(format!(
+                    "Seznam uložen ({} objektů v {} složkách): {}",
+                    l.objects(),
+                    l.items.len(),
+                    path.display()
+                ));
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// PC 2: načte seznam z jiného PC a dohledá ty objekty tady.
+    fn start_import(&mut self, ctx: &egui::Context) {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Načíst seznam chybějících objektů z jiného PC")
+            .add_filter("Seznam objektů (JSON)", &["json"])
+            .pick_file()
+        else {
+            return;
+        };
+        let l = match list::MissingList::load(&path) {
+            Ok(l) => l,
+            Err(e) => {
+                self.error = Some(e);
+                return;
+            }
+        };
+        let rw = PathBuf::from(&self.rw_path);
+        self.rules = dlc::Rules::load();
+        let rules = self.rules.clone();
+        let wl = self.whitelist.clone();
+        let tx = self.tx.clone();
+        let prog = self.progress_fn(ctx);
+        let ctx2 = ctx.clone();
+        self.busy = true;
+        self.analysis = None;
+        self.last_export = None;
+        self.list_saved = None;
+        self.error = None;
+        self.progress = ("Načítám seznam…".into(), 0.0);
+        std::thread::spawn(move || {
+            let r = list::analyze_list(&rw, &l, &rules, &wl, &prog);
+            let _ = tx.send(Msg::Analysis(r));
+            ctx2.request_repaint();
+        });
+    }
+
     fn start_analysis(&mut self, ctx: &egui::Context) {
         let Some(i) = self.sel else { return };
         let route = self.routes[i].clone();
         let rw = PathBuf::from(&self.rw_path);
-        let inc = self.include_scenarios;
+        let scope = self.scope();
+        self.list_saved = None;
         self.rules = dlc::Rules::load();
         let rules = self.rules.clone();
         let wl = self.whitelist.clone();
@@ -201,7 +291,7 @@ impl App {
         self.error = None;
         self.progress = ("Začínám…".into(), 0.0);
         std::thread::spawn(move || {
-            let r = scan::analyze(&rw, &route, inc, &rules, &wl, &prog);
+            let r = scan::analyze(&rw, &route, &scope, &rules, &wl, &prog);
             let _ = tx.send(Msg::Analysis(r));
             ctx2.request_repaint();
         });
@@ -360,26 +450,79 @@ impl App {
                     if before != self.sel {
                         self.analysis = None;
                         self.last_export = None;
+                        self.list_saved = None;
+                        self.load_scenarios();
                     }
                     ui.end_row();
 
+                    ui.label("Co analyzovat:");
+                    ui.horizontal(|ui| {
+                        ui.radio_value(&mut self.scen_mode, false, "celou trať (objekty + vozidla)");
+                        ui.radio_value(&mut self.scen_mode, true, "jen scénáře (lokomotivy a vozy)");
+                    });
+                    ui.end_row();
+
                     ui.label("");
-                    ui.checkbox(&mut self.include_scenarios, "Započítat i vozidla ze scénářů");
+                    if self.scen_mode {
+                        ui.horizontal(|ui| {
+                            ui.label("Scénář:");
+                            let text = match self.scen_sel.and_then(|i| self.scenarios.get(i)) {
+                                Some((_, n)) => n.clone(),
+                                None => format!("všechny scénáře ({})", self.scenarios.len()),
+                            };
+                            egui::ComboBox::from_id_salt("scen").width(460.0).selected_text(text).show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut self.scen_sel,
+                                    None,
+                                    format!("všechny scénáře ({})", self.scenarios.len()),
+                                );
+                                for (i, (_, n)) in self.scenarios.iter().enumerate() {
+                                    ui.selectable_value(&mut self.scen_sel, Some(i), n);
+                                }
+                            });
+                        });
+                    } else {
+                        ui.checkbox(&mut self.include_scenarios, "Započítat i vozidla ze scénářů");
+                    }
                     ui.end_row();
                 });
                 ui.add_space(6.0);
-                if ui
-                    .add_enabled(self.sel.is_some(), egui::Button::new(RichText::new("🔍 Analyzovat trať").size(15.0)))
-                    .clicked()
-                {
-                    self.start_analysis(ctx);
-                }
+                ui.horizontal(|ui| {
+                    let label = if self.scen_mode { "🔍 Analyzovat scénáře" } else { "🔍 Analyzovat trať" };
+                    if ui.add_enabled(self.sel.is_some(), egui::Button::new(RichText::new(label).size(15.0))).clicked() {
+                        self.start_analysis(ctx);
+                    }
+                    ui.add_space(20.0);
+                    if ui
+                        .button(RichText::new("📥 Načíst seznam z jiného PC…").size(15.0))
+                        .on_hover_text(
+                            "Načte seznam chybějících objektů uložený na jiném PC a vyexportuje \
+                             jen ty objekty, které má tento PC (bez DLC).",
+                        )
+                        .clicked()
+                    {
+                        self.start_import(ctx);
+                    }
+                });
             });
 
             let mut toggles: Vec<(usize, bool)> = Vec::new();
             let mut do_export = false;
+            let mut do_save_list = false;
             if let Some(a) = &self.analysis {
                 ui.separator();
+                if let Some(src) = &a.from_list {
+                    ui.label(
+                        RichText::new(format!(
+                            "📥 Doplnění podle seznamu z jiného PC: trať „{}“, {} objektů, seznam vytvořen {}.",
+                            a.route.name, src.objects, src.created
+                        ))
+                        .color(Color32::from_rgb(70, 140, 230))
+                        .strong(),
+                    );
+                } else if a.scope.scenarios_only() {
+                    ui.label(RichText::new(format!("Rozsah: {}", a.scope.describe())).strong());
+                }
                 let count = |st: Status| a.products.iter().filter(|p| p.status() == st).count();
                 let copy_bytes: u64 =
                     a.products.iter().filter(|p| p.status() == Status::Copy).map(|p| p.export_size(self.only_needed).1).sum();
@@ -452,26 +595,60 @@ impl App {
                         ui.radio_value(&mut self.only_needed, false, "celé složky");
                     });
                     ui.horizontal(|ui| {
-                        let official = a.route.official;
-                        ui.add_enabled_ui(!official, |ui| {
-                            ui.checkbox(&mut self.include_route, "Přiložit i samotnou trať (Content\\Routes)");
-                        });
-                        if official {
-                            ui.label("(oficiální/DLC trať se nepřikládá)");
+                        if a.from_list.is_none() {
+                            let official = a.route.official;
+                            let text = if a.scope.scenarios_only() {
+                                "Přiložit i soubory scénářů (Content\\Routes\\…\\Scenarios)"
+                            } else {
+                                "Přiložit i samotnou trať (Content\\Routes)"
+                            };
+                            ui.add_enabled_ui(!official, |ui| {
+                                ui.checkbox(&mut self.include_route, text);
+                            });
+                            if official {
+                                ui.label("(oficiální/DLC trať se nepřikládá)");
+                            }
                         }
                         ui.checkbox(&mut self.delete_folder, "Po zabalení smazat nezabalenou složku");
                     });
-                    let can = count(Status::Copy) > 0 && !self.out_dir.trim().is_empty();
-                    if ui
-                        .add_enabled(can, egui::Button::new(RichText::new("📦 Exportovat a zabalit do ZIP").size(15.0)))
-                        .clicked()
-                    {
-                        do_export = true;
+                    ui.horizontal(|ui| {
+                        let can = count(Status::Copy) > 0 && !self.out_dir.trim().is_empty();
+                        if ui
+                            .add_enabled(can, egui::Button::new(RichText::new("📦 Exportovat a zabalit do ZIP").size(15.0)))
+                            .clicked()
+                        {
+                            do_export = true;
+                        }
+                        if a.from_list.is_none() {
+                            ui.add_space(20.0);
+                            let missing = list::MissingList::count(a);
+                            if ui
+                                .add_enabled(
+                                    missing > 0,
+                                    egui::Button::new(
+                                        RichText::new(format!("💾 Uložit seznam chybějících ({missing})…")).size(15.0),
+                                    ),
+                                )
+                                .on_hover_text(
+                                    "Uloží seznam objektů, které na tomto PC chybí. Na jiném PC ho načtěte \
+                                     tlačítkem „Načíst seznam z jiného PC“ a vyexportuje se jen to, co chybí.",
+                                )
+                                .clicked()
+                            {
+                                do_save_list = true;
+                            }
+                        }
+                    });
+                    if let Some(m) = &self.list_saved {
+                        ui.colored_label(Color32::from_rgb(60, 170, 80), m);
                     }
                 });
             }
             if do_export {
                 self.start_export(ctx);
+            }
+            if do_save_list {
+                self.save_list();
             }
             if !toggles.is_empty() {
                 if let Some(a) = &mut self.analysis {
@@ -506,24 +683,81 @@ impl eframe::App for App {
 }
 
 /// Režim příkazové řádky (pro testování):
-///   ts-objekty-export --cli <RailWorks> <GUID trati> [výstupní složka]
-fn run_cli(args: &[String]) -> i32 {
+///   ts-objekty-export --cli <RailWorks> <GUID trati> [výstupní složka] [volby]
+///   ts-objekty-export --cli <RailWorks> --seznam <seznam.json> [výstupní složka] [volby]
+/// Volby: --cele (celé složky), --jen-scenare, --scenar <GUID>, --ulozit-seznam <soubor.json>
+fn run_cli(raw: &[String]) -> i32 {
     println!("{}\n", export::WARNING);
-    let rw = PathBuf::from(&args[0]);
-    let Some(route) = scan::list_routes(&rw).into_iter().find(|r| r.guid.eq_ignore_ascii_case(&args[1])) else {
-        eprintln!("Trať {} nenalezena.", args[1]);
-        return 1;
-    };
+    let mut pos: Vec<&String> = Vec::new();
+    let (mut full, mut scen_only, mut scen, mut save_to, mut list_in) = (false, false, None, None, None);
+    let mut it = raw.iter();
+    while let Some(x) = it.next() {
+        match x.as_str() {
+            "--cele" => full = true,
+            "--jen-scenare" => scen_only = true,
+            "--scenar" => scen = it.next().cloned(),
+            "--ulozit-seznam" => save_to = it.next().cloned(),
+            "--seznam" => list_in = it.next().cloned(),
+            _ => pos.push(x),
+        }
+    }
+    let rw = PathBuf::from(pos[0]);
     let rules = dlc::Rules::load();
     let wl = dlc::Whitelist::load();
     let prog = |m: &str, _f: f32| eprintln!("  {m}");
-    let a = match scan::analyze(&rw, &route, true, &rules, &wl, &prog) {
+    let (r, out) = if let Some(lp) = list_in {
+        let l = match list::MissingList::load(&PathBuf::from(lp)) {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("Chyba: {e}");
+                return 1;
+            }
+        };
+        println!("Seznam: {} objektů v {} složkách (rozsah: {})", l.objects(), l.items.len(), l.scope_desc);
+        (list::analyze_list(&rw, &l, &rules, &wl, &prog), pos.get(1))
+    } else {
+        let Some(guid) = pos.get(1) else {
+            eprintln!("Chybí GUID trati.");
+            return 1;
+        };
+        let Some(route) = scan::list_routes(&rw).into_iter().find(|r| r.guid.eq_ignore_ascii_case(guid)) else {
+            eprintln!("Trať {guid} nenalezena.");
+            return 1;
+        };
+        let scope = if scen_only || scen.is_some() {
+            let only = scen.map(|g| {
+                let name = scan::list_scenarios(&route)
+                    .into_iter()
+                    .find(|(x, _)| x.eq_ignore_ascii_case(&g))
+                    .map(|(_, n)| n)
+                    .unwrap_or_else(|| g.clone());
+                (g, name)
+            });
+            Scope::Scenarios { only }
+        } else {
+            Scope::Route { include_scenarios: true }
+        };
+        for (g, n) in scan::list_scenarios(&route) {
+            println!("  scénář {g}  {n}");
+        }
+        (scan::analyze(&rw, &route, &scope, &rules, &wl, &prog), pos.get(2))
+    };
+    let a = match r {
         Ok(a) => a,
         Err(e) => {
             eprintln!("Chyba: {e}");
             return 1;
         }
     };
+    println!("Rozsah: {}", a.scope.describe());
+    if let Some(s) = save_to {
+        let l = list::MissingList::from_analysis(&a);
+        if let Err(e) = l.save(&PathBuf::from(&s)) {
+            eprintln!("Chyba: {e}");
+            return 1;
+        }
+        println!("Seznam chybějících uložen: {} objektů v {} složkách -> {s}", l.objects(), l.items.len());
+    }
     println!("Trať: {} ({})", a.route.name, a.route.guid);
     for p in &a.products {
         println!(
@@ -539,8 +773,7 @@ fn run_cli(args: &[String]) -> i32 {
     for (f, e) in a.parse_errors.iter().take(10) {
         println!("  {f}: {e}");
     }
-    if let Some(out) = args.get(2) {
-        let full = args.get(3).map(|s| s == "--cele").unwrap_or(false);
+    if let Some(out) = out {
         let o = ExportOptions { out_dir: PathBuf::from(out), include_route: false, delete_folder: false, only_needed: !full };
         let prog = |m: &str, _f: f32| eprintln!("  {m}");
         match export::export(&a, &o, &prog) {
@@ -576,7 +809,7 @@ fn main() -> eframe::Result<()> {
         println!("výsledek: {r:?}");
         std::process::exit(0);
     }
-    if args.first().map(|s| s == "--cli").unwrap_or(false) && args.len() >= 3 {
+    if args.first().map(|s| s == "--cli").unwrap_or(false) && args.len() >= 2 {
         std::process::exit(run_cli(&args[1..]));
     }
     let options = eframe::NativeOptions {
