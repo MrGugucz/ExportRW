@@ -1,0 +1,29 @@
+# TS Objekty Export
+
+Nástroj pro **Train Simulator Classic**. Najde objekty, které používá vybraná trať, zkopíruje
+je do nové složky a zabalí ji do ZIPu. Přiloží README se seznamem použitých složek a složek
+vynechaných kvůli DLC.
+
+> ⚠ **Pouze pro osobní použití.** Objekty z DLC a jiného placeného obsahu se nikdy nekopírují.
+> Zkopírované objekty patří jejich autorům, bez jejich svolení je nešiřte.
+
+## Instalace
+Stáhněte `ts-objekty-setup.exe` z [Releases](../../releases/latest) a spusťte ho.
+Nepotřebuje práva správce. Odinstalace jde přes *Nastavení → Aplikace*.
+
+Program po spuštění sám kontroluje nové verze. Aktualizace se nainstaluje jen tehdy,
+když sedí její podpis (Ed25519).
+
+## Použití
+1. Vyberte trať → **Analyzovat trať**.
+2. Zkontrolujte tabulku (✔ kopíruje se, ✖ DLC, ? asi DLC kvůli archivu `.ap`).
+3. **Exportovat a zabalit do ZIP**. ZIP jde rozbalit přímo do složky RailWorks.
+
+Seznam blokovaného DLC je v `dlc_seznam.txt` vedle programu a dá se doplnit.
+
+## Vydání nové verze
+1. Zvyšte `version` v `Cargo.toml`.
+2. `git commit -am "v1.0.1"; git tag v1.0.1; git push; git push origin v1.0.1`.
+3. GitHub Actions sestaví a podepíše instalátor a zveřejní ho (secret `UPDATE_SIGNING_KEY`).
+
+Lokálně: `.\build.ps1 -Key cesta\k\update_private_key.txt` → `dist\`.

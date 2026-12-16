@@ -1,0 +1,15 @@
+[package]
+name = "ts-objekty-setup"
+version.workspace = true
+edition = "2021"
+description = "Instalátor TS Objekty Export"
+build = "build.rs"
+
+[[bin]]
+name = "ts-objekty-setup"
+path = "src/main.rs"
+
+[dependencies]
+eframe = "0.31"
+winreg = "0.52"
+mslnk = "0.1"

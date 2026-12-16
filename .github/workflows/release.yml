@@ -1,0 +1,33 @@
+name: Release
+
+# Nové vydání: zvyšte verzi v Cargo.toml, commitněte a pushněte tag, např.:
+#   git tag v1.0.1; git push origin v1.0.1
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build + podpis
+        env:
+          TS_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          if (-not $env:TS_SIGNING_KEY) { throw "Chybí secret UPDATE_SIGNING_KEY" }
+          .\build.ps1
+
+      - name: Zveřejnit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) { gh release create $tag --title $tag --notes "Verze $tag" }
+          gh release upload $tag dist\ts-objekty-setup.exe dist\ts-objekty-setup.exe.sig --clobber

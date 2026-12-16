@@ -1,0 +1,7 @@
+/target
+/dist
+# podpisový klíč NIKDY do repozitáře
+*private_key*
+*.key
+*.zip
+__pycache__/
