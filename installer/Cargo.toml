@@ -4,7 +4,7 @@ version.workspace = true
 license.workspace = true
 repository.workspace = true
 edition = "2021"
-description = "Instalátor TS Objekty Export"
+description = "Instalátor ExportRW"
 build = "build.rs"
 
 [[bin]]

@@ -1,11 +1,12 @@
-# TS Objekty Export
+# ExportRW
 
 Nástroj pro **Train Simulator Classic**. Najde objekty, které používá vybraná trať, zkopíruje
 je do nové složky a zabalí ji do ZIPu. Přiloží README se seznamem použitých složek a složek
-vynechaných kvůli DLC.
+vynechaných kvůli DLC. (Dřív se jmenoval TS Objekty Export.)
 
-> ⚠ **Pouze pro osobní použití.** Objekty z DLC a jiného placeného obsahu se nikdy nekopírují.
-> Zkopírované objekty patří jejich autorům, bez jejich svolení je nešiřte.
+> ⚠ **Zkopírované objekty jsou jen pro vaši osobní potřebu.** Objekty z DLC a jiného
+> placeného obsahu se nikdy nekopírují. Zkopírované objekty patří jejich autorům, bez jejich
+> svolení je nešiřte.
 
 ## Instalace
 Stáhněte `ts-objekty-setup.exe` z [Releases](../../releases/latest) a spusťte ho.

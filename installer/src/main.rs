@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-//! Instalátor TS Objekty Export.
+//! Instalátor ExportRW.
 //!
 //! Bez parametrů:              okno instalace
 //! --update --dir <složka>     tichá aktualizace (spouští ji aplikace), pak aplikaci znovu spustí
@@ -16,7 +16,10 @@ use winreg::enums::*;
 use winreg::RegKey;
 
 static APP_EXE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app.exe"));
-const APP_NAME: &str = "TS Objekty Export";
+const APP_NAME: &str = "ExportRW";
+/// Dřívější název – kvůli zástupcům a složce starších instalací.
+const OLD_NAME: &str = "TS Objekty Export";
+// Technická jména zůstávají kvůli automatickým aktualizacím starších verzí.
 const EXE_NAME: &str = "ts-objekty-export.exe";
 const UNINST_NAME: &str = "uninstall.exe";
 const REG_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\TSObjektyExport";
@@ -24,8 +27,8 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const WARNING: &str = "\
-Program je určen POUZE PRO OSOBNÍ POUŽITÍ.
-Nikdy nekopíruje objekty z DLC ani z jiného oficiálního či placeného obsahu.
+Zkopírované objekty jsou JEN PRO VAŠI OSOBNÍ POTŘEBU.
+Program nikdy nekopíruje objekty z DLC ani z jiného oficiálního či placeného obsahu.
 Zkopírované objekty patří jejich autorům – bez jejich svolení je nešiřte.";
 
 fn shell_folder(name: &str) -> Option<PathBuf> {
@@ -59,6 +62,12 @@ fn desktop_lnk() -> Option<PathBuf> {
     shell_folder("Desktop").map(|p| p.join(format!("{APP_NAME}.lnk")))
 }
 
+/// Zástupci se starým názvem (nabídka Start, plocha).
+fn old_lnks() -> [Option<PathBuf>; 2] {
+    let n = format!("{OLD_NAME}.lnk");
+    [shell_folder("Programs").map(|p| p.join(&n)), shell_folder("Desktop").map(|p| p.join(&n))]
+}
+
 /// Zápis souboru s opakováním – stará verze aplikace se může ještě ukončovat.
 fn write_retry(path: &Path, data: &[u8]) -> Result<(), String> {
     let start = Instant::now();
@@ -79,6 +88,41 @@ fn make_lnk(target: &Path, lnk: &Path) -> Result<(), String> {
     sl.create_lnk(lnk).map_err(|e| e.to_string())
 }
 
+/// Zástupci v nabídce Start a na ploše. `desktop`: Some = volba z instalace, None = aktualizace
+/// (zástupce na ploše jen obnovit, pokud tam byl – i se starým názvem).
+/// Zástupce se starým názvem se vždy nahradí novým.
+fn shortcuts(
+    exe: &Path,
+    start: Option<PathBuf>,
+    desk: Option<PathBuf>,
+    old: [Option<PathBuf>; 2],
+    desktop: Option<bool>,
+) {
+    let [old_start, old_desk] = old;
+    let had_old_desktop = old_desk.as_ref().is_some_and(|l| l.exists());
+    for l in [old_start, old_desk].into_iter().flatten() {
+        let _ = fs::remove_file(l);
+    }
+    if let Some(l) = start {
+        let _ = make_lnk(exe, &l);
+    }
+    if let Some(l) = desk {
+        match desktop {
+            Some(true) => {
+                let _ = make_lnk(exe, &l);
+            }
+            Some(false) => {
+                let _ = fs::remove_file(&l);
+            }
+            None => {
+                if l.exists() || had_old_desktop {
+                    let _ = make_lnk(exe, &l);
+                }
+            }
+        }
+    }
+}
+
 fn install(dir: &Path, desktop: Option<bool>) -> Result<PathBuf, String> {
     fs::create_dir_all(dir).map_err(|e| format!("Nelze vytvořit {}: {e}", dir.display()))?;
     let exe = dir.join(EXE_NAME);
@@ -92,28 +136,14 @@ fn install(dir: &Path, desktop: Option<bool>) -> Result<PathBuf, String> {
         write_retry(&uninst, &bytes)?;
     }
 
-    if let Some(l) = start_menu_lnk() {
-        let _ = make_lnk(&exe, &l);
-    }
-    if let (Some(want), Some(l)) = (desktop, desktop_lnk()) {
-        if want {
-            let _ = make_lnk(&exe, &l);
-        } else {
-            let _ = fs::remove_file(&l);
-        }
-    } else if let Some(l) = desktop_lnk() {
-        // aktualizace: existujícího zástupce jen obnovit
-        if l.exists() {
-            let _ = make_lnk(&exe, &l);
-        }
-    }
+    shortcuts(&exe, start_menu_lnk(), desktop_lnk(), old_lnks(), desktop);
 
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let (k, _) = hkcu.create_subkey(REG_KEY).map_err(|e| format!("Registr: {e}"))?;
     let s = |v: &str| v.to_string();
     let _ = k.set_value("DisplayName", &s(APP_NAME));
     let _ = k.set_value("DisplayVersion", &s(VERSION));
-    let _ = k.set_value("Publisher", &s(APP_NAME));
+    let _ = k.set_value("Publisher", &s("MrGugucz"));
     let _ = k.set_value("InstallLocation", &dir.display().to_string());
     let _ = k.set_value("DisplayIcon", &exe.display().to_string());
     let _ = k.set_value("UninstallString", &format!("\"{}\" --uninstall", uninst.display()));
@@ -183,7 +213,7 @@ fn uninstall() -> Result<(), String> {
         // Běžící program nejde smazat – pak raději nic neměnit a říct to uživateli.
         let exe = dir.join(EXE_NAME);
         if exe.exists() && fs::remove_file(&exe).is_err() {
-            return Err("Program TS Objekty Export je právě spuštěný. Zavřete ho a spusťte odinstalaci znovu.".into());
+            return Err("Program ExportRW je právě spuštěný. Zavřete ho a spusťte odinstalaci znovu.".into());
         }
         for f in OWN_FILES {
             let p = dir.join(f);
@@ -196,7 +226,7 @@ fn uninstall() -> Result<(), String> {
             }
         }
     }
-    for l in [start_menu_lnk(), desktop_lnk()].into_iter().flatten() {
+    for l in [start_menu_lnk(), desktop_lnk()].into_iter().chain(old_lnks()).flatten() {
         let _ = fs::remove_file(l);
     }
     let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(REG_KEY);
@@ -256,20 +286,20 @@ impl eframe::App for App {
                         ui.add(egui::TextEdit::singleline(&mut self.dir).desired_width(300.0));
                         if ui.button("Procházet…").clicked() {
                             let start = PathBuf::from(self.dir.trim());
-                            let mut dlg = rfd::FileDialog::new().set_title("Kam nainstalovat TS Objekty Export");
+                            let mut dlg = rfd::FileDialog::new().set_title("Kam nainstalovat ExportRW");
                             if let Some(parent) = start.parent().filter(|p| p.exists()) {
                                 dlg = dlg.set_directory(parent);
                             }
                             if let Some(p) = dlg.pick_folder() {
                                 // do vybrané složky přidáme vlastní podsložku programu
-                                let named = p.file_name().map(|n| n.to_string_lossy() == APP_NAME).unwrap_or(false);
+                                let named = p.file_name().map(|n| n.to_string_lossy() == APP_NAME || n.to_string_lossy() == OLD_NAME).unwrap_or(false);
                                 self.dir = if named { p } else { p.join(APP_NAME) }.display().to_string();
                             }
                         }
                     });
                     ui.checkbox(&mut self.desktop, "Zástupce na ploše");
                     ui.checkbox(&mut self.run_after, "Spustit po instalaci");
-                    ui.checkbox(&mut self.agree, "Rozumím – jen pro osobní použití, bez DLC");
+                    ui.checkbox(&mut self.agree, "Rozumím – zkopírované objekty jen pro osobní potřebu, bez DLC");
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         if ui.add_enabled(self.agree, egui::Button::new("Nainstalovat")).clicked() {
@@ -449,6 +479,48 @@ mod tests {
         assert!(!keep.join(UNINST_NAME).exists());
         assert!(keep.join("moje.txt").exists(), "cizí soubor se nesmí smazat");
         assert!(!empty.exists(), "prázdná složka má zmizet");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// Přejmenování při aktualizaci: staré zástupce zmizí, nové vzniknou – na ploše jen tehdy,
+    /// když tam starý byl.
+    #[test]
+    fn update_renames_shortcuts() {
+        let base = std::env::temp_dir().join(format!("ts lnk test {}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let (start, desk, prog) = (base.join("start"), base.join("plocha"), base.join("program"));
+        for d in [&start, &desk, &prog] {
+            fs::create_dir_all(d).unwrap();
+        }
+        let exe = prog.join(EXE_NAME);
+        fs::write(&exe, b"x").unwrap();
+        let new_s = start.join(format!("{APP_NAME}.lnk"));
+        let new_d = desk.join(format!("{APP_NAME}.lnk"));
+        let old_s = start.join(format!("{OLD_NAME}.lnk"));
+        let old_d = desk.join(format!("{OLD_NAME}.lnk"));
+        let old = || [Some(old_s.clone()), Some(old_d.clone())];
+
+        // 1) aktualizace, starý zástupce jen v nabídce Start
+        make_lnk(&exe, &old_s).unwrap();
+        shortcuts(&exe, Some(new_s.clone()), Some(new_d.clone()), old(), None);
+        assert!(!old_s.exists() && new_s.exists());
+        assert!(!new_d.exists(), "na ploše zástupce nebyl, nemá vzniknout");
+
+        // 2) aktualizace, starý zástupce i na ploše
+        fs::remove_file(&new_s).unwrap();
+        make_lnk(&exe, &old_s).unwrap();
+        make_lnk(&exe, &old_d).unwrap();
+        shortcuts(&exe, Some(new_s.clone()), Some(new_d.clone()), old(), None);
+        assert!(!old_s.exists() && !old_d.exists());
+        assert!(new_s.exists() && new_d.exists());
+
+        // 3) další aktualizace: nový zástupce na ploše zůstane
+        shortcuts(&exe, Some(new_s.clone()), Some(new_d.clone()), old(), None);
+        assert!(new_s.exists() && new_d.exists());
+
+        // 4) instalace bez zástupce na ploše ho odstraní
+        shortcuts(&exe, Some(new_s.clone()), Some(new_d.clone()), old(), Some(false));
+        assert!(new_s.exists() && !new_d.exists());
         let _ = fs::remove_dir_all(&base);
     }
 }

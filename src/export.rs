@@ -7,10 +7,10 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const WARNING: &str = "\
-UPOZORNĚNÍ – POUZE PRO OSOBNÍ POUŽITÍ
--------------------------------------
-Tento nástroj slouží jen k osobní potřebě (např. záloha nebo přenos objektů
-mezi vlastními počítači). Zkopírované objekty patří jejich autorům.
+UPOZORNĚNÍ – ZKOPÍROVANÉ OBJEKTY JEN PRO OSOBNÍ POTŘEBU
+-------------------------------------------------------
+Objekty v tomto archivu jsou jen pro vaši osobní potřebu (např. záloha nebo
+přenos mezi vlastními počítači). Zkopírované objekty patří jejich autorům.
 Bez jejich svolení je NESMÍTE dále šířit, nahrávat na internet ani prodávat.
 
 Nástroj NIKDY nekopíruje objekty z DLC ani z jiného oficiálního či placeného
@@ -82,7 +82,7 @@ pub fn readme(a: &Analysis, o: &ExportOptions, route_copied: bool, files: u64, b
         s.push_str("\r\n");
     };
     l("==========================================================================");
-    l(" TS Classic – export objektů použitých v trati");
+    l(" ExportRW – objekty použité v trati (Train Simulator Classic)");
     l("==========================================================================");
     l("");
     for line in WARNING.lines() {

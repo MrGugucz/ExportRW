@@ -12,7 +12,7 @@ version.workspace = true
 license.workspace = true
 repository.workspace = true
 edition = "2021"
-description = "Train Simulator Classic – export objektů použitých v trati (pouze pro osobní použití, bez DLC)"
+description = "ExportRW – export objektů použitých v trati Train Simulator Classic (bez DLC)"
 
 [[bin]]
 name = "ts-objekty-export"

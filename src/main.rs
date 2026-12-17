@@ -16,10 +16,10 @@ use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 const START_WARNING: &str = "\
-Tento program je určen POUZE PRO OSOBNÍ POUŽITÍ.
+ZKOPÍROVANÉ OBJEKTY JSOU JEN PRO VAŠI OSOBNÍ POTŘEBU.
 
-• Slouží k vyčlenění objektů, které používá vybraná trať, do samostatné
-  složky a ZIP archivu (např. pro zálohu nebo přenos na jiný vlastní počítač).
+• Program vyčlení objekty, které používá vybraná trať, do samostatné složky
+  a ZIP archivu (např. pro zálohu nebo přenos na jiný vlastní počítač).
 
 • Program NIKDY nekopíruje objekty z DLC ani z jiného oficiálního či placeného
   obsahu (Dovetail Games / RSC / Kuju a další placené balíčky). Takové složky
@@ -416,7 +416,7 @@ impl App {
                 ui.label(RichText::new("⚠ VAROVÁNÍ").size(30.0).strong().color(Color32::from_rgb(220, 50, 40)));
                 ui.add_space(6.0);
                 ui.label(
-                    RichText::new("POUZE PRO OSOBNÍ POUŽITÍ  •  OBJEKTY Z DLC SE NIKDY NEKOPÍRUJÍ")
+                    RichText::new("ZKOPÍROVANÉ OBJEKTY JEN PRO OSOBNÍ POTŘEBU  •  DLC SE NIKDY NEKOPÍRUJE")
                         .size(16.0)
                         .strong(),
                 );
@@ -428,7 +428,7 @@ impl App {
             ui.add_space(16.0);
             ui.checkbox(
                 &mut self.agree,
-                RichText::new("Rozumím. Program použiji jen pro osobní potřebu a cizí obsah nebudu šířit.").size(14.0),
+                RichText::new("Rozumím. Zkopírované objekty použiji jen pro osobní potřebu a nebudu je šířit.").size(14.0),
             );
             ui.add_space(10.0);
             ui.horizontal(|ui| {
@@ -446,7 +446,7 @@ impl App {
         egui::TopBottomPanel::top("banner").show(ctx, |ui| {
             ui.add_space(4.0);
             ui.label(
-                RichText::new("⚠ Pouze pro osobní použití – objekty z DLC se nikdy nekopírují.")
+                RichText::new("⚠ Zkopírované objekty jen pro osobní potřebu – DLC se nikdy nekopíruje.")
                     .color(Color32::from_rgb(220, 60, 40))
                     .strong(),
             );
@@ -527,7 +527,8 @@ impl App {
     fn main_content(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, panel_h: f32) {
         {
             ui.horizontal(|ui| {
-                ui.heading("Export objektů z trati – Train Simulator Classic");
+                ui.heading("ExportRW");
+                ui.label(RichText::new("export objektů z trati pro Train Simulator Classic").weak());
                 ui.label(RichText::new(format!("verze {}  ·  GNU GPL v3", update::current())).weak()).on_hover_text(
                     "Svobodný software pod licencí GNU GPL verze 3 – smíte ho používat, upravovat a šířit \
                      podle jejích podmínek. Je poskytován BEZ JAKÉKOLI ZÁRUKY.\n\
@@ -1378,11 +1379,11 @@ fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1000.0, 720.0])
             .with_min_inner_size([880.0, 600.0])
-            .with_title("TS Classic – export objektů z trati"),
+            .with_title("ExportRW – export objektů z trati"),
         ..Default::default()
     };
     eframe::run_native(
-        "TS Classic – export objektů z trati",
+        "ExportRW",
         options,
         Box::new(|cc| {
             install_fallback_fonts(&cc.egui_ctx);

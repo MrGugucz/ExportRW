@@ -199,7 +199,7 @@ impl MissingList {
         let text = crate::xml::decode_text(&bytes);
         let v: Value = serde_json::from_str(&text).map_err(|_| "Soubor není platný seznam (JSON).".to_string())?;
         if v["format"].as_str() != Some(FORMAT) {
-            return Err("Tohle není seznam z TS Objekty Export.".into());
+            return Err("Tohle není seznam z ExportRW.".into());
         }
         let s = |x: &Value| x.as_str().unwrap_or("").to_string();
         let mut items = Vec::new();
