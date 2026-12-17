@@ -31,9 +31,93 @@ pub struct MissingList {
     pub merged: usize,
 }
 
+/// 1 objekt, 2–4 objekty, 5+ objektů
+fn objekt_tvar(n: usize) -> &'static str {
+    match n {
+        1 => "objekt",
+        2..=4 => "objekty",
+        _ => "objektů",
+    }
+}
+
 impl MissingList {
     pub fn objects(&self) -> usize {
         self.items.iter().map(|i| i.blueprints.len()).sum()
+    }
+
+    /// Čitelný seznam chybějících objektů (např. do Discordu).
+    /// `limit` = max. počet znaků: seznam se postupně zkracuje (méně objektů na složku,
+    /// pak jen složky), aby se vešel. Celé je to v bloku ``` – podtržítka v názvech
+    /// složek by jinak Discord bral jako formátování.
+    pub fn to_text(&self, limit: Option<usize>) -> String {
+        for per_folder in [usize::MAX, 10, 3, 0] {
+            let t = self.text_with(per_folder, usize::MAX);
+            if limit.is_none_or(|l| t.chars().count() <= l) {
+                return t;
+            }
+        }
+        // ani samotné složky se nevejdou – ubírat složky od konce
+        let limit = limit.unwrap_or(usize::MAX);
+        let mut folders = self.items.len();
+        loop {
+            let t = self.text_with(0, folders);
+            if folders == 0 || t.chars().count() <= limit {
+                return t;
+            }
+            folders -= 1;
+        }
+    }
+
+    fn text_with(&self, per_folder: usize, max_folders: usize) -> String {
+        let whole: Vec<&ListItem> = self.items.iter().filter(|i| i.folder_missing).collect();
+        let partial: Vec<&ListItem> = self.items.iter().filter(|i| !i.folder_missing).collect();
+        let mut s = format!(
+            "Chybějící objekty – {} ({} {} v {} {})\n```\n",
+            self.route_name,
+            self.objects(),
+            objekt_tvar(self.objects()),
+            self.items.len(),
+            if self.items.len() == 1 { "složce" } else { "složkách" }
+        );
+        let mut shown = 0usize;
+        let mut section = |s: &mut String, title: &str, items: &[&ListItem], whole: bool| {
+            if items.is_empty() || shown >= max_folders {
+                return;
+            }
+            s.push_str(title);
+            s.push('\n');
+            for it in items {
+                if shown >= max_folders {
+                    break;
+                }
+                shown += 1;
+                let n = it.blueprints.len();
+                if whole {
+                    s.push_str(&format!("Assets\\{}\\{} ({n} {})\n", it.provider, it.product, objekt_tvar(n)));
+                } else {
+                    s.push_str(&format!("Assets\\{}\\{} – chybí {n}\n", it.provider, it.product));
+                }
+                if !whole {
+                    for b in it.blueprints.iter().take(per_folder) {
+                        s.push_str(&format!("    {b}\n"));
+                    }
+                    if per_folder > 0 && n > per_folder {
+                        s.push_str(&format!("    … a dalších {}\n", n - per_folder));
+                    }
+                }
+            }
+            s.push('\n');
+        };
+        section(&mut s, "Celé složky, které chybí:", &whole, true);
+        section(&mut s, "Složky, ve kterých něco chybí:", &partial, false);
+        if shown < self.items.len() {
+            s.push_str(&format!("… a dalších {} složek\n", self.items.len() - shown));
+        }
+        while s.ends_with("\n\n") {
+            s.pop();
+        }
+        s.push_str("```");
+        s
     }
 
     /// Kolik objektů by šlo do seznamu (bez sestavování celého seznamu).
@@ -253,4 +337,51 @@ pub fn analyze_list(
         progress,
         Some(list.source()),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(folders: usize, per: usize) -> MissingList {
+        let items = (0..folders)
+            .map(|f| ListItem {
+                provider: "CS_addon".into(),
+                product: format!("Slozka_{f}"),
+                folder_missing: f % 3 == 0,
+                blueprints: (0..per).map(|b| format!("scenery\\objekt_{b}.xml")).collect(),
+            })
+            .collect();
+        MissingList {
+            route_name: "Test".into(),
+            route_guid: String::new(),
+            created: String::new(),
+            app_version: String::new(),
+            scope_desc: String::new(),
+            items,
+            merged: 1,
+        }
+    }
+
+    #[test]
+    fn text_small_is_complete() {
+        let t = sample(2, 3).to_text(Some(2000));
+        assert!(t.contains("```") && t.ends_with("```"));
+        assert!(t.contains("Assets\\CS_addon\\Slozka_0 (3 objekty)"));
+        assert!(t.contains("    scenery\\objekt_2.xml"));
+        assert!(!t.contains("dalších"));
+    }
+
+    #[test]
+    fn text_always_fits_limit() {
+        for (f, p) in [(5, 40), (30, 10), (200, 5), (1000, 1)] {
+            let l = sample(f, p);
+            let t = l.to_text(Some(2000));
+            assert!(t.chars().count() <= 2000, "{f}x{p}: {}", t.chars().count());
+            assert!(t.ends_with("```"));
+            // bez limitu je seznam celý
+            let full = l.to_text(None);
+            assert_eq!(full.matches("scenery\\objekt_").count(), (0..f).filter(|i| i % 3 != 0).count() * p);
+        }
+    }
 }

@@ -130,6 +130,7 @@ const OWN_FILES: &[&str] = &[
     EXE_NAME,
     UNINST_NAME,
     "dlc_seznam.txt",
+    "vystupni_slozka.txt",
     "potvrzeny_freeware.txt",
     "vynechane_slozky.txt",
 ];

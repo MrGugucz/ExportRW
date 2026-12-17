@@ -71,6 +71,10 @@ struct App {
     expanded: HashSet<String>,
     /// naměřená výška ovládání pod tabulkou výsledků
     below_h: f32,
+    table_filter: String,
+    table_view: View,
+    /// zpráva po zkopírování / uložení textového seznamu chybějících
+    text_msg: Option<String>,
     analysis: Option<Analysis>,
     busy: bool,
     progress: (String, f32),
@@ -86,9 +90,12 @@ impl App {
     fn new() -> Self {
         let (tx, rx) = channel();
         let rw = scan::detect_railworks().map(|p| p.display().to_string()).unwrap_or_default();
-        let out = std::env::var("USERPROFILE")
-            .map(|u| PathBuf::from(u).join("Documents").join("TS_export").display().to_string())
-            .unwrap_or_default();
+        // naposledy použitá výstupní složka, jinak Dokumenty\TS_export
+        let out = load_out_dir().unwrap_or_else(|| {
+            std::env::var("USERPROFILE")
+                .map(|u| PathBuf::from(u).join("Documents").join("TS_export").display().to_string())
+                .unwrap_or_default()
+        });
         let mut app = App {
             accepted: false,
             agree: false,
@@ -114,6 +121,9 @@ impl App {
             excluded: dlc::Whitelist::load_excluded(),
             expanded: HashSet::new(),
             below_h: 140.0,
+            table_filter: String::new(),
+            table_view: View::All,
+            text_msg: None,
             analysis: None,
             busy: false,
             progress: (String::new(), 0.0),
@@ -160,6 +170,7 @@ impl App {
                         Ok(a) => {
                             self.analysis = Some(a);
                             self.expanded.clear();
+                            self.text_msg = None;
                             self.error = None;
                         }
                         Err(e) => self.error = Some(e),
@@ -352,6 +363,7 @@ impl App {
 
     fn start_export(&mut self, ctx: &egui::Context) {
         let Some(a) = self.analysis.clone() else { return };
+        save_out_dir(&self.out_dir);
         let o = ExportOptions {
             out_dir: PathBuf::from(&self.out_dir),
             include_route: self.include_route,
@@ -676,6 +688,7 @@ impl App {
             let mut excl_toggles: Vec<(usize, bool)> = Vec::new();
             let mut expand_toggles: Vec<String> = Vec::new();
             let mut measured_below: Option<f32> = None;
+            let (mut do_copy_text, mut do_save_text) = (false, false);
             let mut do_export = false;
             let mut do_save_list = false;
             if let Some(a) = &self.analysis {
@@ -706,6 +719,36 @@ impl App {
                     count(Status::SuspectedDlc),
                     count(Status::NotInstalled)
                 ));
+                // filtr a hledání v tabulce
+                ui.horizontal(|ui| {
+                    ui.label("Hledat:");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.table_filter)
+                            .hint_text("složka nebo objekt…")
+                            .desired_width(200.0),
+                    );
+                    if !self.table_filter.is_empty() && ui.small_button("✖").on_hover_text("Smazat hledání").clicked() {
+                        self.table_filter.clear();
+                    }
+                    ui.add_space(12.0);
+                    for v in [View::All, View::Copy, View::Missing, View::Dlc, View::Excluded] {
+                        let n = a.products.iter().filter(|p| v.matches(p)).count();
+                        ui.selectable_value(&mut self.table_view, v, format!("{} ({n})", v.label()));
+                    }
+                });
+                let q = self.table_filter.trim().to_lowercase();
+                let visible: Vec<usize> = a
+                    .products
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| self.table_view.matches(p))
+                    .filter(|(_, p)| {
+                        q.is_empty()
+                            || p.rel().to_lowercase().contains(&q)
+                            || p.blueprints.iter().any(|b| b.to_lowercase().contains(&q))
+                    })
+                    .map(|(i, _)| i)
+                    .collect();
                 let w = col_widths(ui.available_width() - 16.0);
                 // záhlaví mimo posuvnou část – zůstává vždy vidět
                 ui.horizontal(|ui| {
@@ -734,10 +777,15 @@ impl App {
                     .auto_shrink([false, true])
                     .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                     .show(ui, |ui| {
-                    for (i, p) in a.products.iter().enumerate() {
+                    if visible.is_empty() {
+                        ui.add_space(8.0);
+                        ui.weak("Žádná složka neodpovídá filtru.");
+                    }
+                    for (row, &i) in visible.iter().enumerate() {
+                        let p = &a.products[i];
                         let rk = p.rel().to_lowercase();
                         let open = self.expanded.contains(&rk);
-                        let fill = if i % 2 == 1 { ui.visuals().faint_bg_color } else { Color32::TRANSPARENT };
+                        let fill = if row % 2 == 1 { ui.visuals().faint_bg_color } else { Color32::TRANSPARENT };
                         egui::Frame::NONE.fill(fill).show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = COL_GAP;
@@ -819,6 +867,7 @@ impl App {
                         if ui.button("Procházet…").clicked() {
                             if let Some(p) = rfd::FileDialog::new().pick_folder() {
                                 self.out_dir = p.display().to_string();
+                                save_out_dir(&self.out_dir);
                             }
                         }
                     });
@@ -859,9 +908,9 @@ impl App {
                         {
                             do_export = true;
                         }
+                        let missing = list::MissingList::count(a);
                         if a.from_list.is_none() {
                             ui.add_space(20.0);
-                            let missing = list::MissingList::count(a);
                             if ui
                                 .add_enabled(
                                     missing > 0,
@@ -878,8 +927,29 @@ impl App {
                                 do_save_list = true;
                             }
                         }
+                        ui.add_space(8.0);
+                        if ui
+                            .add_enabled(missing > 0, egui::Button::new(RichText::new("📋 Do schránky").size(15.0)))
+                            .on_hover_text(
+                                "Zkopíruje čitelný seznam chybějících objektů – třeba pro dotaz na Discordu, \
+                                 kde je sehnat. Zkrátí se na 2000 znaků, aby se vešel do jedné zprávy.",
+                            )
+                            .clicked()
+                        {
+                            do_copy_text = true;
+                        }
+                        if ui
+                            .add_enabled(missing > 0, egui::Button::new(RichText::new("📄 TXT…").size(15.0)))
+                            .on_hover_text("Uloží celý seznam chybějících objektů jako textový soubor.")
+                            .clicked()
+                        {
+                            do_save_text = true;
+                        }
                     });
                     if let Some(m) = &self.list_saved {
+                        ui.colored_label(Color32::from_rgb(60, 170, 80), m);
+                    }
+                    if let Some(m) = &self.text_msg {
                         ui.colored_label(Color32::from_rgb(60, 170, 80), m);
                     }
                 });
@@ -897,6 +967,28 @@ impl App {
             }
             if do_save_list {
                 self.save_list();
+            }
+            if do_copy_text || do_save_text {
+                if let Some(a) = &self.analysis {
+                    let l = list::MissingList::from_analysis(a);
+                    if do_copy_text {
+                        let t = l.to_text(Some(DISCORD_LIMIT));
+                        let n = t.chars().count();
+                        ctx.copy_text(t);
+                        self.text_msg = Some(format!("Seznam chybějících je ve schránce ({n} znaků) – vložte ho Ctrl+V."));
+                    } else if let Some(p) = rfd::FileDialog::new()
+                        .set_file_name(format!("chybejici_{}.txt", export::sanitize(&l.route_name)))
+                        .add_filter("Text", &["txt"])
+                        .save_file()
+                    {
+                        let mut bytes = vec![0xEF, 0xBB, 0xBF];
+                        bytes.extend_from_slice(l.to_text(None).replace('\n', "\r\n").as_bytes());
+                        self.text_msg = Some(match std::fs::write(&p, bytes) {
+                            Ok(()) => format!("Seznam uložen: {}", p.display()),
+                            Err(e) => format!("Uložení selhalo: {e}"),
+                        });
+                    }
+                }
             }
             if !excl_toggles.is_empty() {
                 // bez přeřazení – řádek zůstane na místě, ať se dá kliknout zpět
@@ -925,6 +1017,61 @@ impl App {
                     self.expanded.insert(k);
                 }
             }
+        }
+    }
+}
+
+/// Soubor vedle programu s naposledy použitou výstupní složkou.
+const OUT_DIR_FILE: &str = "vystupni_slozka.txt";
+
+fn load_out_dir() -> Option<String> {
+    let s = std::fs::read_to_string(dlc::config_dir().join(OUT_DIR_FILE)).ok()?;
+    let s = s.trim().trim_start_matches('\u{feff}').trim().to_string();
+    (!s.is_empty()).then_some(s)
+}
+
+fn save_out_dir(dir: &str) {
+    let dir = dir.trim();
+    if !dir.is_empty() && load_out_dir().as_deref() != Some(dir) {
+        let _ = std::fs::write(dlc::config_dir().join(OUT_DIR_FILE), dir);
+    }
+}
+
+/// Discord bere do jedné zprávy nejvýš 2000 znaků.
+const DISCORD_LIMIT: usize = 2000;
+
+/// Filtr tabulky výsledků.
+#[derive(Clone, Copy, PartialEq)]
+enum View {
+    All,
+    Copy,
+    Missing,
+    Dlc,
+    Excluded,
+}
+
+impl View {
+    fn label(self) -> &'static str {
+        match self {
+            View::All => "Vše",
+            View::Copy => "Kopíruje se",
+            View::Missing => "Něco chybí",
+            View::Dlc => "DLC",
+            View::Excluded => "Vynecháno",
+        }
+    }
+
+    fn matches(self, p: &scan::ProductEntry) -> bool {
+        let st = p.status();
+        match self {
+            View::All => true,
+            View::Copy => st == Status::Copy,
+            View::Missing => {
+                st == Status::NotInstalled
+                    || (!p.missing.is_empty() && matches!(st, Status::Copy | Status::Excluded | Status::SuspectedDlc))
+            }
+            View::Dlc => matches!(st, Status::KnownDlc | Status::SuspectedDlc),
+            View::Excluded => st == Status::Excluded,
         }
     }
 }
@@ -1161,7 +1308,7 @@ fn run_cli(raw: &[String]) -> i32 {
     }
     if let Some(out) = out {
         let o = ExportOptions { out_dir: PathBuf::from(out), include_route: false, delete_folder: false, only_needed: !full };
-        let prog = |m: &str, _f: f32| eprintln!("  {m}");
+        let prog = |m: &str, _f: f32| eprintln!("{:>8.2}s  {m}", t0.elapsed().as_secs_f32());
         match export::export(&a, &o, &prog) {
             Ok(x) => println!("Export: {} souborů, {} -> {}", x.files, fmt_size(x.bytes), x.zip.display()),
             Err(e) => {
@@ -1236,4 +1383,21 @@ fn main() -> eframe::Result<()> {
             Ok(Box::new(App::new()))
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn out_dir_is_remembered() {
+        let file = dlc::config_dir().join(OUT_DIR_FILE);
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(load_out_dir(), None);
+        save_out_dir("  D:\\Exporty TS  ");
+        assert_eq!(load_out_dir().as_deref(), Some("D:\\Exporty TS"));
+        save_out_dir("   ");
+        assert_eq!(load_out_dir().as_deref(), Some("D:\\Exporty TS"));
+        std::fs::remove_file(&file).unwrap();
+    }
 }

@@ -21,8 +21,13 @@ když sedí její podpis (Ed25519).
 3. Složky, které nechcete kopírovat (např. neveřejné objekty), odškrtněte ve sloupci
    **Kopírovat**. Volba se pamatuje v `vynechane_slozky.txt` vedle programu.
    Šipkou ▶ (nebo kliknutím na název) rozbalíte složku a uvidíte, které její objekty
-   trať používá a které z nich v Assets chybí.
+   trať používá a které z nich v Assets chybí. Nad tabulkou je hledání (složka i objekt)
+   a filtr: Vše / Kopíruje se / Něco chybí / DLC / Vynecháno.
 4. **Exportovat a zabalit do ZIP**. ZIP jde rozbalit přímo do složky RailWorks.
+   Výstupní složka se pamatuje (`vystupni_slozka.txt` vedle programu).
+
+**Do schránky** zkopíruje čitelný seznam chybějících objektů, třeba pro dotaz na Discordu,
+kde je sehnat (zkrátí se na 2000 znaků). **TXT…** uloží celý seznam do souboru.
 
 ### Více tratí najednou
 Zaškrtněte **více tratí najednou** a vyberte tratě (jde i hledat). Při exportu zvolíte

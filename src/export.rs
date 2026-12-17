@@ -406,67 +406,231 @@ pub fn export(a: &Analysis, o: &ExportOptions, progress: Progress) -> Result<Exp
         }
     }
 
-    let total: u64 = jobs.iter().map(|j| j.size).sum::<u64>().max(1);
-    let mut copied = 0u64;
-    let mut files = 0u64;
-    let mut last = 0u64;
-    for j in &jobs {
+    // Cesty v ZIPu; stejný cíl (i jen jinými velkými písmeny) se bere jednou.
+    let mut jobs: Vec<(String, Job)> = jobs
+        .into_iter()
+        .map(|j| (j.dst.strip_prefix(&folder).unwrap().to_string_lossy().replace('\\', "/"), j))
+        .collect();
+    jobs.sort_by_cached_key(|(rel, _)| rel.to_lowercase());
+    jobs.dedup_by(|x, y| x.0.eq_ignore_ascii_case(&y.0));
+
+    let files = jobs.len() as u64;
+    let bytes_total: u64 = jobs.iter().map(|(_, j)| j.size).sum();
+    let keep_folder = !o.delete_folder;
+    let text = readme(a, o, route_copied, files, bytes_total);
+    let readme_name = format!("README_{}.txt", sanitize(&a.route.name));
+    let mut readme_bytes = vec![0xEF, 0xBB, 0xBF];
+    readme_bytes.extend_from_slice(text.as_bytes());
+    if keep_folder {
+        fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+        fs::write(folder.join(&readme_name), &readme_bytes).map_err(|e| format!("Zápis README selhal: {e}"))?;
+    }
+
+    let r = pack(&jobs, &zip_path, keep_folder, &readme_name, &readme_bytes, bytes_total, progress);
+    if r.is_err() {
+        let _ = fs::remove_file(&zip_path);
+    }
+    r?;
+    progress("Hotovo.", 1.0);
+    Ok(ExportResult { folder, zip: zip_path, files, bytes: bytes_total, folder_deleted: o.delete_folder })
+}
+
+/// Soubory, které už komprimované jsou – do ZIPu se jen uloží (další komprese by jen zdržela).
+fn already_compressed(rel: &str) -> bool {
+    let ext = rel.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    matches!(ext.as_str(), "ap" | "zip" | "7z" | "rar" | "png" | "jpg" | "jpeg" | "ogg" | "mp3")
+}
+
+fn zip_opts(rel: &str, size: u64) -> zip::write::SimpleFileOptions {
+    let o = zip::write::SimpleFileOptions::default().large_file(size >= 0xFFFF_FFFF);
+    if already_compressed(rel) {
+        o.compression_method(zip::CompressionMethod::Stored)
+    } else {
+        o.compression_method(zip::CompressionMethod::Deflated).compression_level(Some(1))
+    }
+}
+
+/// Větší soubory se nenačítají do paměti, ale balí se postupně přímo z disku.
+const IN_MEMORY_MAX: u64 = 64 << 20;
+/// Kolik souborů smí vlákna zpracovat dopředu, než se zapíšou do ZIPu (omezuje paměť).
+const AHEAD: usize = 256;
+
+/// Přečte soubor jednou: případně ho zkopíruje do složky a zkomprimuje do malého ZIPu v paměti.
+/// U velkých souborů jen zkopíruje (balí je pak hlavní vlákno) a vrátí None.
+fn prepare(rel: &str, j: &Job, keep_folder: bool) -> Result<Option<Vec<u8>>, String> {
+    if keep_folder {
         if let Some(parent) = j.dst.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
-        fs::copy(&j.src, &j.dst).map_err(|e| format!("Kopírování {} selhalo: {e}", j.src.display()))?;
-        copied += j.size;
-        files += 1;
-        if files - last >= 25 {
-            last = files;
-            progress(
-                &format!("Kopíruji: {files} / {} souborů ({})", jobs.len(), fmt_size(copied)),
-                copied as f32 / total as f32 * 0.5,
-            );
-        }
     }
-
-    let text = readme(a, o, route_copied, files, copied);
-    let readme_path = folder.join(format!("README_{}.txt", sanitize(&a.route.name)));
-    let mut bytes = vec![0xEF, 0xBB, 0xBF];
-    bytes.extend_from_slice(text.as_bytes());
-    fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-    fs::write(&readme_path, bytes).map_err(|e| format!("Zápis README selhal: {e}"))?;
-
-    // ZIP
-    let mut all = Vec::new();
-    walk_files(&folder, &mut all);
-    all.sort();
-    let zip_total: u64 = all.iter().map(|f| f.metadata().map(|m| m.len()).unwrap_or(0)).sum::<u64>().max(1);
-    let zf = File::create(&zip_path).map_err(|e| format!("Nelze vytvořit ZIP: {e}"))?;
-    let mut zw = zip::ZipWriter::new(BufWriter::new(zf));
-    let mut done = 0u64;
-    for (i, f) in all.iter().enumerate() {
-        let rel = f.strip_prefix(&folder).unwrap().to_string_lossy().replace('\\', "/");
-        let size = f.metadata().map(|m| m.len()).unwrap_or(0);
-        let opts = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated)
-            .compression_level(Some(1))
-            .large_file(size >= 0xFFFF_FFFF);
-        zw.start_file(rel, opts).map_err(|e| format!("ZIP: {e}"))?;
-        let mut src = File::open(f).map_err(|e| format!("{}: {e}", f.display()))?;
-        io::copy(&mut src, &mut zw).map_err(|e| format!("ZIP: {e}"))?;
-        done += size;
-        if i % 25 == 0 {
-            progress(
-                &format!("Balím do ZIP: {} / {} souborů", i + 1, all.len()),
-                0.5 + done as f32 / zip_total as f32 * 0.5,
-            );
+    if j.size > IN_MEMORY_MAX {
+        if keep_folder {
+            fs::copy(&j.src, &j.dst).map_err(|e| format!("Kopírování {} selhalo: {e}", j.src.display()))?;
         }
+        return Ok(None);
     }
+    let data = fs::read(&j.src).map_err(|e| format!("Čtení {} selhalo: {e}", j.src.display()))?;
+    if keep_folder {
+        fs::write(&j.dst, &data).map_err(|e| format!("Zápis {} selhal: {e}", j.dst.display()))?;
+    }
+    let mut w = zip::ZipWriter::new(io::Cursor::new(Vec::with_capacity(data.len() / 2 + 256)));
+    w.start_file(rel, zip_opts(rel, data.len() as u64)).map_err(|e| format!("ZIP: {e}"))?;
+    w.write_all(&data).map_err(|e| format!("ZIP: {e}"))?;
+    Ok(Some(w.finish().map_err(|e| format!("ZIP: {e}"))?.into_inner()))
+}
+
+/// Kopírování a balení najednou: vlákna čtou a komprimují, hlavní vlákno zapisuje ZIP
+/// ve stálém pořadí (seřazeno podle cesty).
+fn pack(
+    jobs: &[(String, Job)],
+    zip_path: &Path,
+    keep_folder: bool,
+    readme_name: &str,
+    readme: &[u8],
+    bytes_total: u64,
+    progress: Progress,
+) -> Result<(), String> {
+    use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::mpsc;
+
+    let zf = File::create(zip_path).map_err(|e| format!("Nelze vytvořit ZIP: {e}"))?;
+    let mut zw = zip::ZipWriter::new(BufWriter::with_capacity(1 << 20, zf));
+    zw.start_file(readme_name, zip_opts(readme_name, readme.len() as u64)).map_err(|e| format!("ZIP: {e}"))?;
+    zw.write_all(readme).map_err(|e| format!("ZIP: {e}"))?;
+
+    let n = jobs.len();
+    let threads = crate::scan::io_threads().min(n.max(1));
+    let next = AtomicUsize::new(0);
+    let written = AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+    let total = bytes_total.max(1);
+
+    std::thread::scope(|sc| -> Result<(), String> {
+        let (tx, rx) = mpsc::sync_channel::<(usize, Result<Option<Vec<u8>>, String>)>(threads * 4);
+        for _ in 0..threads {
+            let tx = tx.clone();
+            let (next, written, stop) = (&next, &written, &stop);
+            sc.spawn(move || loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                if i >= n {
+                    break;
+                }
+                while i > written.load(Ordering::Acquire) + AHEAD {
+                    if stop.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+                if stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                let (rel, j) = &jobs[i];
+                if tx.send((i, prepare(rel, j, keep_folder))).is_err() {
+                    return;
+                }
+            });
+        }
+        drop(tx);
+
+        let result = (|| -> Result<(), String> {
+            let mut pending: BTreeMap<usize, Result<Option<Vec<u8>>, String>> = BTreeMap::new();
+            let mut done_bytes = 0u64;
+            for i in 0..n {
+                let r = loop {
+                    if let Some(r) = pending.remove(&i) {
+                        break r;
+                    }
+                    let (k, r) = rx.recv().map_err(|_| "ZIP: zpracování souborů se nečekaně přerušilo".to_string())?;
+                    pending.insert(k, r);
+                };
+                let (rel, j) = &jobs[i];
+                match r? {
+                    Some(mini) => {
+                        let mut ar = zip::ZipArchive::new(io::Cursor::new(mini)).map_err(|e| format!("ZIP: {e}"))?;
+                        let f = ar.by_index_raw(0).map_err(|e| format!("ZIP: {e}"))?;
+                        zw.raw_copy_file(f).map_err(|e| format!("ZIP: {e}"))?;
+                    }
+                    None => {
+                        zw.start_file(rel.as_str(), zip_opts(rel, j.size)).map_err(|e| format!("ZIP: {e}"))?;
+                        let mut src = File::open(&j.src).map_err(|e| format!("{}: {e}", j.src.display()))?;
+                        io::copy(&mut src, &mut zw).map_err(|e| format!("ZIP: {e}"))?;
+                    }
+                }
+                written.store(i + 1, Ordering::Release);
+                done_bytes += j.size;
+                if i % 25 == 0 || i + 1 == n {
+                    progress(
+                        &format!("Kopíruji a balím do ZIP: {} / {n} souborů ({})", i + 1, fmt_size(done_bytes)),
+                        done_bytes as f32 / total as f32,
+                    );
+                }
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            stop.store(true, Ordering::Relaxed);
+        }
+        // rx se zahodí na konci bloku -> čekající vlákna skončí
+        drop(rx);
+        result
+    })?;
+
     let mut inner = zw.finish().map_err(|e| format!("ZIP: {e}"))?;
     inner.flush().map_err(|e| format!("ZIP: {e}"))?;
-    drop(inner);
+    Ok(())
+}
 
-    let mut folder_deleted = false;
-    if o.delete_folder {
-        folder_deleted = fs::remove_dir_all(&folder).is_ok();
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+
+    fn run(keep_folder: bool) {
+        let root = std::env::temp_dir().join(format!("ts pack test {keep_folder} {}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (src, out) = (root.join("src"), root.join("out"));
+        fs::create_dir_all(src.join("sub")).unwrap();
+        // text (komprimuje se), .ap (jen uloží), velký soubor (balí se přímo z disku)
+        let text: Vec<u8> = b"railworks blueprint ".repeat(5000);
+        let ap: Vec<u8> = (0..300_000u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
+        let big: Vec<u8> = (0..(IN_MEMORY_MAX as usize + 1000)).map(|i| (i % 251) as u8).collect();
+        let files: Vec<(&str, &Vec<u8>)> = vec![("a.xml", &text), ("sub/b.ap", &ap), ("sub/velky.bin", &big)];
+        let mut jobs = Vec::new();
+        for (rel, data) in &files {
+            fs::write(src.join(rel), data).unwrap();
+            jobs.push((
+                rel.to_string(),
+                Job { src: src.join(rel), dst: out.join(rel), size: data.len() as u64 },
+            ));
+        }
+        let zip_path = root.join("test.zip");
+        let total = files.iter().map(|(_, d)| d.len() as u64).sum();
+        pack(&jobs, &zip_path, keep_folder, "README.txt", b"readme", total, &|_, _| {}).unwrap();
+
+        let mut ar = zip::ZipArchive::new(File::open(&zip_path).unwrap()).unwrap();
+        assert_eq!(ar.len(), 4);
+        assert_eq!(ar.by_index(0).unwrap().name(), "README.txt");
+        for (rel, data) in &files {
+            let mut f = ar.by_name(rel).unwrap();
+            let expect =
+                if rel.ends_with(".ap") { zip::CompressionMethod::Stored } else { zip::CompressionMethod::Deflated };
+            assert_eq!(f.compression(), expect, "{rel}");
+            let mut got = Vec::new();
+            f.read_to_end(&mut got).unwrap();
+            assert!(got == **data, "obsah {rel}");
+            assert_eq!(out.join(rel).exists(), keep_folder, "kopie {rel}");
+        }
+        fs::remove_dir_all(&root).unwrap();
     }
-    progress("Hotovo.", 1.0);
-    Ok(ExportResult { folder, zip: zip_path, files, bytes: copied, folder_deleted })
+
+    #[test]
+    fn pack_with_folder() {
+        run(true);
+    }
+
+    #[test]
+    fn pack_without_folder() {
+        run(false);
+    }
 }
