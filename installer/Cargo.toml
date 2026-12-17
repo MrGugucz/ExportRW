@@ -1,6 +1,8 @@
 [package]
 name = "ts-objekty-setup"
 version.workspace = true
+license.workspace = true
+repository.workspace = true
 edition = "2021"
 description = "Instalátor TS Objekty Export"
 build = "build.rs"

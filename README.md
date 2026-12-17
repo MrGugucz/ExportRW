@@ -48,3 +48,13 @@ Seznam blokovaného DLC je v `dlc_seznam.txt` vedle programu a dá se doplnit.
 3. GitHub Actions sestaví a podepíše instalátor a zveřejní ho (secret `UPDATE_SIGNING_KEY`).
 
 Lokálně: `.\build.ps1 -Key cesta\k\update_private_key.txt` → `dist\`.
+
+## Licence
+Program je svobodný software pod licencí **GNU GPL verze 3** (viz [LICENSE](LICENSE)).
+Smíte ho používat, upravovat a šířit podle jejích podmínek; upravené verze musí zůstat
+pod stejnou licencí i se zdrojovým kódem. Program je poskytován bez jakékoli záruky.
+
+Licence se týká jen tohoto programu. Objekty, které jím zkopírujete, patří jejich autorům
+a platí pro ně jejich vlastní podmínky.
+
+Copyright © 2026 MrGugucz
