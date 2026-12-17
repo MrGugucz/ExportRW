@@ -20,6 +20,8 @@ když sedí její podpis (Ed25519).
 2. Zkontrolujte tabulku (✔ kopíruje se, ✖ DLC, ? asi DLC kvůli archivu `.ap`).
 3. Složky, které nechcete kopírovat (např. neveřejné objekty), odškrtněte ve sloupci
    **Kopírovat**. Volba se pamatuje v `vynechane_slozky.txt` vedle programu.
+   Šipkou ▶ (nebo kliknutím na název) rozbalíte složku a uvidíte, které její objekty
+   trať používá a které z nich v Assets chybí.
 4. **Exportovat a zabalit do ZIP**. ZIP jde rozbalit přímo do složky RailWorks.
 
 ### Více tratí najednou

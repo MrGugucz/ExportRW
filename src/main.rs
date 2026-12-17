@@ -1,4 +1,4 @@
-﻿#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod dlc;
 mod export;
@@ -11,6 +11,7 @@ mod xml;
 use eframe::egui::{self, Color32, RichText};
 use export::{fmt_size, ExportOptions, ExportResult};
 use scan::{Analysis, RouteInfo, Scope, Status};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
@@ -66,6 +67,10 @@ struct App {
     whitelist: dlc::Whitelist,
     /// složky, které uživatel nechce kopírovat
     excluded: dlc::Whitelist,
+    /// rozbalené řádky tabulky (Assets\Poskytovatel\Produkt malými písmeny)
+    expanded: HashSet<String>,
+    /// naměřená výška ovládání pod tabulkou výsledků
+    below_h: f32,
     analysis: Option<Analysis>,
     busy: bool,
     progress: (String, f32),
@@ -107,6 +112,8 @@ impl App {
             rules: dlc::Rules::load(),
             whitelist: dlc::Whitelist::load(),
             excluded: dlc::Whitelist::load_excluded(),
+            expanded: HashSet::new(),
+            below_h: 140.0,
             analysis: None,
             busy: false,
             progress: (String::new(), 0.0),
@@ -152,6 +159,7 @@ impl App {
                     match r {
                         Ok(a) => {
                             self.analysis = Some(a);
+                            self.expanded.clear();
                             self.error = None;
                         }
                         Err(e) => self.error = Some(e),
@@ -496,6 +504,16 @@ impl App {
         });
 
         egui::CentralPanel::default().show(ctx, |ui| {
+            // Při malém okně se obsah posouvá místo oříznutí.
+            let panel_h = ui.available_height();
+            egui::ScrollArea::both().id_salt("main").auto_shrink([false, false]).show(ui, |ui| {
+                self.main_content(ctx, ui, panel_h);
+            });
+        });
+    }
+
+    fn main_content(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, panel_h: f32) {
+        {
             ui.horizontal(|ui| {
                 ui.heading("Export objektů z trati – Train Simulator Classic");
                 ui.label(RichText::new(format!("verze {}", update::current())).weak());
@@ -656,6 +674,8 @@ impl App {
 
             let mut toggles: Vec<(usize, bool)> = Vec::new();
             let mut excl_toggles: Vec<(usize, bool)> = Vec::new();
+            let mut expand_toggles: Vec<String> = Vec::new();
+            let mut measured_below: Option<f32> = None;
             let mut do_export = false;
             let mut do_save_list = false;
             if let Some(a) = &self.analysis {
@@ -686,61 +706,111 @@ impl App {
                     count(Status::SuspectedDlc),
                     count(Status::NotInstalled)
                 ));
-                let h = (ui.available_height() - 130.0).max(120.0);
-                egui::ScrollArea::vertical().max_height(h).auto_shrink([false, true]).show(ui, |ui| {
-                    egui::Grid::new("res").striped(true).num_columns(6).spacing([14.0, 4.0]).show(ui, |ui| {
-                        ui.strong("Kopírovat").on_hover_text(
-                            "Odškrtněte složky, které nechcete kopírovat (např. neveřejné objekty). \
-                             Volba se zapamatuje i pro další tratě.",
-                        );
-                        ui.strong("Stav");
-                        ui.strong("Složka");
-                        ui.strong("Objektů");
-                        ui.strong("Velikost");
-                        ui.strong("Poznámka");
-                        ui.end_row();
-                        for (i, p) in a.products.iter().enumerate() {
-                            if matches!(p.status(), Status::Copy | Status::Excluded | Status::SuspectedDlc) {
-                                let mut c = !p.excluded;
-                                if ui.checkbox(&mut c, "").changed() {
-                                    excl_toggles.push((i, c));
-                                }
-                            } else {
-                                ui.label("");
+                let w = col_widths(ui.available_width() - 16.0);
+                // záhlaví mimo posuvnou část – zůstává vždy vidět
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = COL_GAP;
+                    let heads = ["Kopírovat", "Stav", "Složka", "Objektů", "Velikost", "Poznámka"];
+                    for (i, t) in heads.iter().enumerate() {
+                        cell(ui, w[i], |ui| {
+                            let r = ui.strong(*t);
+                            if i == 0 {
+                                r.on_hover_text(
+                                    "▶ rozbalí seznam objektů složky. Odškrtněte složky, které nechcete \
+                                     kopírovat (např. neveřejné objekty) – volba se zapamatuje.",
+                                );
                             }
-                            let (txt, col) = match p.status() {
-                                Status::Copy => ("✔ kopíruje se", Color32::from_rgb(60, 170, 80)),
-                                Status::Excluded => ("⊘ vynecháno vámi", Color32::from_rgb(150, 110, 200)),
-                                Status::KnownDlc => ("✖ DLC", Color32::from_rgb(220, 60, 40)),
-                                Status::SuspectedDlc => ("? asi DLC (.ap)", Color32::from_rgb(230, 150, 30)),
-                                Status::NotInstalled => ("– chybí", Color32::GRAY),
-                                Status::Unused => ("○ nepoužito", Color32::GRAY),
-                            };
-                            ui.colored_label(col, txt);
-                            ui.label(p.rel());
-                            ui.label(p.blueprints.len().to_string());
-                            ui.label(if p.installed() && p.known_dlc.is_none() && !p.blueprints.is_empty() { fmt_size(p.export_size(self.only_needed).1) } else { String::new() });
-                                            if p.status() == Status::Unused {
-                                ui.label("jen zmíněno, žádný objekt se nepoužívá");
-                            } else if p.has_ap && p.known_dlc.is_none() {
-                                let mut c = p.confirmed_free;
-                                if ui.checkbox(&mut c, "potvrzuji, že to NENÍ DLC").changed() {
-                                    toggles.push((i, c));
-                                }
-                            } else if let Some(r) = &p.known_dlc {
-                                ui.label(format!("pravidlo „{r}“"));
-                            } else if !p.direct {
-                                ui.label("závislost jiného objektu");
-                            } else if !p.missing.is_empty() {
-                                ui.label(format!("chybí {} objektů", p.missing.len()));
-                            } else {
-                                ui.label("");
+                        });
+                    }
+                });
+                ui.separator();
+                // Výška tabulky: zbytek okna po odečtení ovládání pod ní (při malém okně aspoň 160 px,
+                // pak se posouvá celé okno).
+                let used = ui.cursor().top() - ui.min_rect().top();
+                let h = (panel_h - used - self.below_h - 12.0).max(160.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("results")
+                    .max_height(h)
+                    .auto_shrink([false, true])
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                    .show(ui, |ui| {
+                    for (i, p) in a.products.iter().enumerate() {
+                        let rk = p.rel().to_lowercase();
+                        let open = self.expanded.contains(&rk);
+                        let fill = if i % 2 == 1 { ui.visuals().faint_bg_color } else { Color32::TRANSPARENT };
+                        egui::Frame::NONE.fill(fill).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = COL_GAP;
+                                cell(ui, w[0], |ui| {
+                                    if !p.blueprints.is_empty() {
+                                        let arrow = if open { "▼" } else { "▶" };
+                                        if ui
+                                            .add(egui::Button::new(arrow).frame(false))
+                                            .on_hover_text("Zobrazit objekty, které trať z této složky používá")
+                                            .clicked()
+                                        {
+                                            expand_toggles.push(rk.clone());
+                                        }
+                                    } else {
+                                        ui.add_space(18.0);
+                                    }
+                                    if matches!(p.status(), Status::Copy | Status::Excluded | Status::SuspectedDlc) {
+                                        let mut c = !p.excluded;
+                                        if ui.checkbox(&mut c, "").changed() {
+                                            excl_toggles.push((i, c));
+                                        }
+                                    }
+                                });
+                                let (txt, col) = match p.status() {
+                                    Status::Copy => ("✔ kopíruje se", Color32::from_rgb(60, 170, 80)),
+                                    Status::Excluded => ("⊘ vynecháno vámi", Color32::from_rgb(150, 110, 200)),
+                                    Status::KnownDlc => ("✖ DLC", Color32::from_rgb(220, 60, 40)),
+                                    Status::SuspectedDlc => ("? asi DLC (.ap)", Color32::from_rgb(230, 150, 30)),
+                                    Status::NotInstalled => ("– chybí", Color32::GRAY),
+                                    Status::Unused => ("○ nepoužito", Color32::GRAY),
+                                };
+                                cell(ui, w[1], |ui| {
+                                    trunc_label(ui, RichText::new(txt).color(col));
+                                });
+                                cell(ui, w[2], |ui| {
+                                    let r = ui.add(egui::Label::new(p.rel()).truncate().sense(egui::Sense::click()));
+                                    if r.clicked() && !p.blueprints.is_empty() {
+                                        expand_toggles.push(rk.clone());
+                                    }
+                                });
+                                cell(ui, w[3], |ui| {
+                                    ui.label(p.blueprints.len().to_string());
+                                });
+                                cell(ui, w[4], |ui| {
+                                    if p.installed() && p.known_dlc.is_none() && !p.blueprints.is_empty() {
+                                        ui.label(fmt_size(p.export_size(self.only_needed).1));
+                                    }
+                                });
+                                cell(ui, w[5], |ui| {
+                                    if p.status() == Status::Unused {
+                                        trunc_label(ui, "jen zmíněno, žádný objekt se nepoužívá");
+                                    } else if p.has_ap && p.known_dlc.is_none() {
+                                        let mut c = p.confirmed_free;
+                                        if ui.checkbox(&mut c, "potvrzuji, že to NENÍ DLC").changed() {
+                                            toggles.push((i, c));
+                                        }
+                                    } else if let Some(r) = &p.known_dlc {
+                                        trunc_label(ui, format!("pravidlo „{r}“"));
+                                    } else if !p.direct {
+                                        trunc_label(ui, "závislost jiného objektu");
+                                    } else if !p.missing.is_empty() {
+                                        trunc_label(ui, format!("chybí {} objektů", p.missing.len()));
+                                    }
+                                });
+                            });
+                            if open {
+                                ui.indent(("ind", i), |ui| product_detail(ui, p, i));
                             }
-                            ui.end_row();
-                        }
-                    });
+                        });
+                    }
                 });
 
+                let table_end = ui.cursor().top();
                 ui.separator();
                 ui.add_enabled_ui(!self.busy, |ui| {
                     ui.horizontal(|ui| {
@@ -813,6 +883,14 @@ impl App {
                         ui.colored_label(Color32::from_rgb(60, 170, 80), m);
                     }
                 });
+                measured_below = Some(ui.cursor().top() - table_end);
+            }
+            // výška ovládání pod tabulkou – podle ní se v dalším snímku spočítá výška tabulky
+            if let Some(b) = measured_below {
+                if (b - self.below_h).abs() > 0.5 {
+                    self.below_h = b;
+                    ctx.request_repaint();
+                }
             }
             if do_export {
                 self.start_export(ctx);
@@ -842,8 +920,89 @@ impl App {
                 }
                 self.last_export = None;
             }
-        });
+            for k in expand_toggles {
+                if !self.expanded.remove(&k) {
+                    self.expanded.insert(k);
+                }
+            }
+        }
     }
+}
+
+/// Šířky sloupců tabulky výsledků: rozbalit+kopírovat, stav, složka, objektů, velikost, poznámka.
+const COL_FIXED: [f32; 5] = [70.0, 130.0, 62.0, 82.0, 230.0];
+const COL_GAP: f32 = 8.0;
+const FOLDER_MIN: f32 = 200.0;
+
+fn col_widths(avail: f32) -> [f32; 6] {
+    let fixed: f32 = COL_FIXED.iter().sum::<f32>() + COL_GAP * 6.0;
+    let folder = (avail - fixed).max(FOLDER_MIN);
+    [COL_FIXED[0], COL_FIXED[1], folder, COL_FIXED[2], COL_FIXED[3], COL_FIXED[4]]
+}
+
+/// Buňka pevné šířky; obsah, který se nevejde, se zkrátí (ne přeteče do vedlejšího sloupce).
+fn cell(ui: &mut egui::Ui, w: f32, add: impl FnOnce(&mut egui::Ui)) {
+    ui.allocate_ui_with_layout(egui::vec2(w, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_width(w);
+        ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
+        add(ui);
+    });
+}
+
+fn trunc_label(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
+    ui.add(egui::Label::new(text).truncate())
+}
+
+/// Rozbalený detail složky: které použité objekty v ní jsou a které chybí.
+fn product_detail(ui: &mut egui::Ui, p: &scan::ProductEntry, id: usize) {
+    let red = Color32::from_rgb(220, 60, 40);
+    egui::Frame::group(ui.style()).inner_margin(8.0).show(ui, |ui| {
+        let dlc = p.known_dlc.is_some();
+        // když složka v Assets vůbec není, chybí všechno
+        let all_missing = !p.installed();
+        let missing: HashSet<&str> = p.missing.iter().map(String::as_str).collect();
+        let n_missing = if all_missing { p.blueprints.len() } else { missing.len() };
+        ui.horizontal_wrapped(|ui| {
+            ui.label(format!("Trať používá {} objektů z této složky.", p.blueprints.len()));
+            if dlc {
+                ui.label("DLC – obsah se nečte ani nekopíruje.");
+            } else {
+                ui.label(format!("V Assets je: {}.", p.blueprints.len() - n_missing));
+                if n_missing > 0 {
+                    ui.colored_label(red, format!("Chybí: {n_missing}."));
+                }
+                if !p.needed.is_empty() {
+                    ui.label(format!("Souborů ke kopírování: {}.", p.needed.len()));
+                }
+            }
+            if let Some(d) = &p.dir {
+                if ui.small_button("Otevřít složku").clicked() {
+                    let _ = std::process::Command::new("explorer").arg(d).spawn();
+                }
+            }
+        });
+        // chybějící nahoře
+        let mut items: Vec<(&str, bool)> =
+            p.blueprints.iter().map(|b| (b.as_str(), all_missing || missing.contains(b.as_str()))).collect();
+        items.sort_by_key(|(b, m)| (!*m, *b));
+        let row_h = ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y;
+        egui::ScrollArea::vertical().id_salt(("detail", id)).max_height(220.0).auto_shrink([false, true]).show_rows(
+            ui,
+            row_h,
+            items.len(),
+            |ui, range| {
+                for (b, m) in &items[range] {
+                    if dlc {
+                        ui.label(format!("•  {b}"));
+                    } else if *m {
+                        ui.colored_label(red, format!("✖  {b}   – v Assets není"));
+                    } else {
+                        ui.label(RichText::new(format!("✔  {b}")).weak());
+                    }
+                }
+            },
+        );
+    });
 }
 
 impl eframe::App for App {
@@ -888,7 +1047,9 @@ fn run_cli(raw: &[String]) -> i32 {
     let rw = PathBuf::from(pos[0]);
     let rules = dlc::Rules::load();
     let wl = dlc::Whitelist::load();
-    let prog = |m: &str, _f: f32| eprintln!("  {m}");
+    let t0 = std::time::Instant::now();
+    // s časem od začátku – pro měření jednotlivých fází
+    let prog = |m: &str, _f: f32| eprintln!("{:>8.2}s  {m}", t0.elapsed().as_secs_f32());
     let (r, out) = if let Some(lp) = list_in {
         // více seznamů oddělených čárkou
         let mut lists = Vec::new();
@@ -1063,7 +1224,7 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1000.0, 720.0])
-            .with_min_inner_size([760.0, 520.0])
+            .with_min_inner_size([880.0, 600.0])
             .with_title("TS Classic – export objektů z trati"),
         ..Default::default()
     };

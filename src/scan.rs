@@ -94,6 +94,62 @@ pub fn walk_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Jako `walk_files`, ale rovnou s velikostí souboru. Ve Windows ji vrací už výpis složky,
+/// takže se nemusí otevírat každý soubor zvlášť (to bylo dřív nejpomalejší místo analýzy).
+pub fn walk_files_sized(dir: &Path, out: &mut Vec<(PathBuf, u64)>) {
+    if let Ok(rd) = fs::read_dir(dir) {
+        for e in rd.flatten() {
+            match e.file_type() {
+                Ok(t) if t.is_dir() => walk_files_sized(&e.path(), out),
+                Ok(t) if t.is_file() => {
+                    let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+                    out.push((e.path(), size));
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Počet vláken pro práci s diskem: polovina logických jader, 2 až 8.
+/// Vlákna většinou čekají na disk, takže procesor tím vytížený nebude.
+pub fn io_threads() -> usize {
+    std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).div_ceil(2).clamp(2, 8)
+}
+
+/// Projde několik složek paralelně (výpisy souborů s velikostmi).
+fn walk_many(dirs: Vec<PathBuf>, progress: Progress, from: f32, to: f32) -> HashMap<PathBuf, Vec<(PathBuf, u64)>> {
+    let total = dirs.len().max(1);
+    let threads = io_threads().min(total);
+    let done = AtomicUsize::new(0);
+    let parts: Vec<Vec<(PathBuf, Vec<(PathBuf, u64)>)>> = std::thread::scope(|sc| {
+        let handles: Vec<_> = (0..threads)
+            .map(|t| {
+                let dirs = &dirs;
+                let done = &done;
+                sc.spawn(move || {
+                    let mut out = Vec::new();
+                    for d in dirs.iter().skip(t).step_by(threads) {
+                        let mut files = Vec::new();
+                        walk_files_sized(d, &mut files);
+                        out.push((d.clone(), files));
+                        let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+                        if n % 4 == 0 || n == total {
+                            progress(
+                                &format!("Indexuji složky v Assets: {n} / {total}"),
+                                from + (to - from) * n as f32 / total as f32,
+                            );
+                        }
+                    }
+                    out
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap_or_default()).collect()
+    });
+    parts.into_iter().flatten().collect()
+}
+
 fn ap_files_in(dir: &Path) -> Vec<PathBuf> {
     let mut v = Vec::new();
     if let Ok(rd) = fs::read_dir(dir) {
@@ -476,6 +532,8 @@ struct Ctx<'a> {
     parsed: HashSet<(Key, String)>,
     queue: VecDeque<Item>,
     errors: Vec<(String, String)>,
+    /// Předem (paralelně) načtené výpisy složek produktů.
+    prefetched: HashMap<PathBuf, Vec<(PathBuf, u64)>>,
 }
 
 fn list_dirs(dir: &Path) -> HashMap<String, String> {
@@ -512,7 +570,15 @@ impl<'a> Ctx<'a> {
             parsed: HashSet::new(),
             queue: VecDeque::new(),
             errors: Vec::new(),
+            prefetched: HashMap::new(),
         }
+    }
+
+    /// Skutečná složka produktu v Assets (bez ohledu na velikost písmen), pokud existuje.
+    fn product_dir(&self, prov: &str, prod: &str) -> Option<PathBuf> {
+        let k = key(prov, prod);
+        let (pa, prods) = self.index.get(&k.0)?;
+        prods.get(&k.1).map(|qa| self.assets.join(pa).join(qa))
     }
 
     fn index_ap(&mut self, k: &Key, ap: &Path, prefix: &str, only_under: Option<&str>) -> bool {
@@ -590,11 +656,17 @@ impl<'a> Ctx<'a> {
             return e;
         }
         if let Some(d) = &dir {
-            let mut files = Vec::new();
-            walk_files(d, &mut files);
+            let files = match self.prefetched.remove(d) {
+                Some(f) => f,
+                None => {
+                    let mut f = Vec::new();
+                    walk_files_sized(d, &mut f);
+                    f
+                }
+            };
             let mut idx = ProdIndex::default();
-            for f in &files {
-                let size = f.metadata().map(|m| m.len()).unwrap_or(0);
+            for (f, size) in &files {
+                let (f, size) = (f, *size);
                 e.files += 1;
                 e.bytes += size;
                 let rel = f.strip_prefix(d).unwrap().to_string_lossy().to_string();
@@ -1014,9 +1086,16 @@ pub fn resolve_refs(
     progress("Analyzuji složky v Assets…", 0.5);
     let mut ctx = Ctx::new(rw.join("Assets"), rules, wl);
     let direct: Vec<_> = refs.map.into_values().collect();
-    let n_direct = direct.len();
-    for (i, (p, q, bps)) in direct.into_iter().enumerate() {
-        progress(&format!("Indexuji složku {p}\\{q}…"), 0.5 + 0.15 * (i as f32 / n_direct as f32));
+    // Výpisy složek, které trať přímo používá, načteme paralelně (DLC se nečte vůbec).
+    let dirs: Vec<PathBuf> = direct
+        .iter()
+        .filter(|(p, q, _)| rules.matches(p, q).is_none())
+        .filter_map(|(p, q, _)| ctx.product_dir(p, q))
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    ctx.prefetched = walk_many(dirs, progress, 0.5, 0.65);
+    for (p, q, bps) in direct {
         let k = ctx.ensure(&p, &q, true);
         let e = ctx.products.get_mut(&k).unwrap();
         for bp in bps {
