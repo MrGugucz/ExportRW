@@ -31,6 +31,8 @@ enum Msg {
     Progress(String, f32),
     Analysis(Result<Analysis, String>),
     Export(Result<ExportResult, String>),
+    /// Hromadný export „ZIP pro každou trať“: (název trati, výsledek).
+    Batch(Vec<(String, Result<ExportResult, String>)>),
     UpdateAvailable(update::UpdateInfo),
     UpdateStarted(Result<(), String>),
 }
@@ -41,6 +43,13 @@ struct App {
     rw_path: String,
     routes: Vec<RouteInfo>,
     sel: Option<usize>,
+    /// Více tratí najednou
+    multi: bool,
+    multi_sel: std::collections::BTreeSet<usize>,
+    route_filter: String,
+    /// true = při exportu více tratí udělat ZIP pro každou trať zvlášť
+    split_export: bool,
+    last_batch: Option<Vec<(String, Result<ExportResult, String>)>>,
     /// true = analyzovat jen scénáře (lokomotivy a vozy)
     scen_mode: bool,
     scenarios: Vec<(String, String)>,
@@ -81,6 +90,11 @@ impl App {
             rw_path: rw,
             routes: Vec::new(),
             sel: None,
+            multi: false,
+            multi_sel: Default::default(),
+            route_filter: String::new(),
+            split_export: false,
+            last_batch: None,
             scen_mode: false,
             scenarios: Vec::new(),
             scen_sel: None,
@@ -110,6 +124,7 @@ impl App {
     fn load_routes(&mut self) {
         self.routes = scan::list_routes(&PathBuf::from(&self.rw_path));
         self.sel = if self.routes.is_empty() { None } else { Some(0) };
+        self.multi_sel.clear();
         self.load_scenarios();
         self.analysis = None;
         self.error = if self.rw_path.is_empty() {
@@ -141,6 +156,11 @@ impl App {
                         }
                         Err(e) => self.error = Some(e),
                     }
+                }
+                Msg::Batch(v) => {
+                    self.busy = false;
+                    self.error = None;
+                    self.last_batch = Some(v);
                 }
                 Msg::Export(r) => {
                     self.busy = false;
@@ -205,8 +225,19 @@ impl App {
         self.scen_sel = None;
     }
 
+    /// Tratě, které se mají analyzovat (jedna, nebo vybrané při „více tratí najednou“).
+    fn chosen_routes(&self) -> Vec<RouteInfo> {
+        if self.multi {
+            self.multi_sel.iter().filter_map(|&i| self.routes.get(i).cloned()).collect()
+        } else {
+            self.sel.and_then(|i| self.routes.get(i).cloned()).into_iter().collect()
+        }
+    }
+
     fn scope(&self) -> Scope {
-        if self.scen_mode {
+        if self.scen_mode && self.multi {
+            Scope::Scenarios { only: None }
+        } else if self.scen_mode {
             Scope::Scenarios { only: self.scen_sel.and_then(|i| self.scenarios.get(i).cloned()) }
         } else {
             Scope::Route { include_scenarios: self.include_scenarios }
@@ -242,20 +273,28 @@ impl App {
 
     /// PC 2: načte seznam z jiného PC a dohledá ty objekty tady.
     fn start_import(&mut self, ctx: &egui::Context) {
-        let Some(path) = rfd::FileDialog::new()
-            .set_title("Načíst seznam chybějících objektů z jiného PC")
+        let Some(paths) = rfd::FileDialog::new()
+            .set_title("Načíst seznamy chybějících objektů z jiného PC (lze vybrat více)")
             .add_filter("Seznam objektů (JSON)", &["json"])
-            .pick_file()
+            .pick_files()
         else {
             return;
         };
-        let l = match list::MissingList::load(&path) {
-            Ok(l) => l,
-            Err(e) => {
-                self.error = Some(e);
-                return;
+        let mut lists = Vec::new();
+        for p in &paths {
+            match list::MissingList::load(p) {
+                Ok(l) => lists.push(l),
+                Err(e) => {
+                    let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    self.error = Some(format!("{name}: {e}"));
+                    return;
+                }
             }
-        };
+        }
+        if lists.is_empty() {
+            return;
+        }
+        let l = list::MissingList::merge(lists);
         let rw = PathBuf::from(&self.rw_path);
         self.rules = dlc::Rules::load();
         let rules = self.rules.clone();
@@ -277,8 +316,11 @@ impl App {
     }
 
     fn start_analysis(&mut self, ctx: &egui::Context) {
-        let Some(i) = self.sel else { return };
-        let route = self.routes[i].clone();
+        let routes = self.chosen_routes();
+        if routes.is_empty() {
+            return;
+        }
+        self.last_batch = None;
         let rw = PathBuf::from(&self.rw_path);
         let scope = self.scope();
         self.list_saved = None;
@@ -294,7 +336,7 @@ impl App {
         self.error = None;
         self.progress = ("Začínám…".into(), 0.0);
         std::thread::spawn(move || {
-            let r = scan::analyze(&rw, &route, &scope, &rules, &wl, &prog);
+            let r = scan::analyze_many(&rw, &routes, &scope, &rules, &wl, &prog);
             let _ = tx.send(Msg::Analysis(r));
             ctx2.request_repaint();
         });
@@ -313,7 +355,33 @@ impl App {
         let ctx2 = ctx.clone();
         self.busy = true;
         self.last_export = None;
+        self.last_batch = None;
         self.error = None;
+        if self.split_export && a.routes.len() > 1 {
+            // ZIP pro každou trať: každou trať znovu projdeme zvlášť (vynechané složky
+            // a potvrzený freeware jsou uložené v souborech, takže platí stejně).
+            let rw = PathBuf::from(&self.rw_path);
+            let rules = self.rules.clone();
+            let wl = self.whitelist.clone();
+            std::thread::spawn(move || {
+                let n = a.routes.len();
+                let mut out = Vec::new();
+                for (i, r) in a.routes.iter().enumerate() {
+                    let sub = |m: &str, f: f32| {
+                        prog(&format!("[{}/{n}] {}: {m}", i + 1, r.name), (i as f32 + f) / n as f32)
+                    };
+                    let half_a = |m: &str, f: f32| sub(m, f * 0.5);
+                    let res = scan::analyze(&rw, r, &a.scope, &rules, &wl, &half_a).and_then(|single| {
+                        let half_b = |m: &str, f: f32| sub(m, 0.5 + f * 0.5);
+                        export::export(&single, &o, &half_b)
+                    });
+                    out.push((r.name.clone(), res));
+                }
+                let _ = tx.send(Msg::Batch(out));
+                ctx2.request_repaint();
+            });
+            return;
+        }
         std::thread::spawn(move || {
             let r = export::export(&a, &o, &prog);
             let _ = tx.send(Msg::Export(r));
@@ -392,6 +460,24 @@ impl App {
             if let Some(e) = &self.error {
                 ui.colored_label(Color32::from_rgb(220, 60, 40), e);
             }
+            if let Some(batch) = &self.last_batch {
+                let ok = batch.iter().filter(|(_, r)| r.is_ok()).count();
+                ui.colored_label(
+                    Color32::from_rgb(60, 170, 80),
+                    format!("Hotovo: {ok} z {} tratí vyexportováno do {}", batch.len(), self.out_dir),
+                );
+                egui::ScrollArea::vertical().id_salt("batch").max_height(90.0).show(ui, |ui| {
+                    for (name, r) in batch {
+                        match r {
+                            Ok(x) => ui.label(format!("✔ {name}: {} souborů ({})", x.files, fmt_size(x.bytes))),
+                            Err(e) => ui.colored_label(Color32::from_rgb(220, 60, 40), format!("✖ {name}: {e}")),
+                        };
+                    }
+                });
+                if ui.button("Otevřít výstupní složku").clicked() {
+                    let _ = std::process::Command::new("explorer").arg(&self.out_dir).spawn();
+                }
+            }
             if let Some(x) = self.last_export.clone() {
                 ui.colored_label(
                     Color32::from_rgb(60, 170, 80),
@@ -435,26 +521,76 @@ impl App {
                     });
                     ui.end_row();
 
-                    ui.label("Trať:");
-                    let text = self
-                        .sel
-                        .map(|i| format!("{}   ({})", self.routes[i].name, self.routes[i].guid))
-                        .unwrap_or_else(|| "– žádná –".into());
-                    let before = self.sel;
-                    egui::ComboBox::from_id_salt("route").width(560.0).selected_text(text).show_ui(ui, |ui| {
-                        for (i, r) in self.routes.iter().enumerate() {
-                            let mut label = format!("{}   ({})", r.name, r.guid);
-                            if r.official {
-                                label.push_str("   [oficiální/DLC]");
+                    ui.label(if self.multi { "Tratě:" } else { "Trať:" });
+                    let label_of = |r: &RouteInfo| {
+                        let mut label = format!("{}   ({})", r.name, r.guid);
+                        if r.official {
+                            label.push_str("   [oficiální/DLC]");
+                        }
+                        label
+                    };
+                    let before = (self.sel, self.multi, self.multi_sel.clone());
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            if !self.multi {
+                                let text = self
+                                    .sel
+                                    .map(|i| format!("{}   ({})", self.routes[i].name, self.routes[i].guid))
+                                    .unwrap_or_else(|| "– žádná –".into());
+                                egui::ComboBox::from_id_salt("route").width(520.0).selected_text(text).show_ui(
+                                    ui,
+                                    |ui| {
+                                        for (i, r) in self.routes.iter().enumerate() {
+                                            ui.selectable_value(&mut self.sel, Some(i), label_of(r));
+                                        }
+                                    },
+                                );
                             }
-                            ui.selectable_value(&mut self.sel, Some(i), label);
+                            ui.checkbox(&mut self.multi, "více tratí najednou");
+                        });
+                        if self.multi {
+                            ui.horizontal(|ui| {
+                                ui.label("Hledat:");
+                                ui.add(egui::TextEdit::singleline(&mut self.route_filter).desired_width(220.0));
+                                let f = self.route_filter.to_lowercase();
+                                let visible: Vec<usize> = (0..self.routes.len())
+                                    .filter(|&i| f.is_empty() || label_of(&self.routes[i]).to_lowercase().contains(&f))
+                                    .collect();
+                                if ui.button("Vybrat zobrazené").clicked() {
+                                    self.multi_sel.extend(visible.iter().copied());
+                                }
+                                if ui.button("Zrušit výběr").clicked() {
+                                    self.multi_sel.clear();
+                                }
+                                ui.label(format!("vybráno: {}", self.multi_sel.len()));
+                            });
+                            egui::ScrollArea::vertical().id_salt("routes_multi").max_height(140.0).show(ui, |ui| {
+                                let f = self.route_filter.to_lowercase();
+                                for (i, r) in self.routes.iter().enumerate() {
+                                    let label = label_of(r);
+                                    if !f.is_empty() && !label.to_lowercase().contains(&f) {
+                                        continue;
+                                    }
+                                    let mut on = self.multi_sel.contains(&i);
+                                    if ui.checkbox(&mut on, label).changed() {
+                                        if on {
+                                            self.multi_sel.insert(i);
+                                        } else {
+                                            self.multi_sel.remove(&i);
+                                        }
+                                    }
+                                }
+                            });
                         }
                     });
-                    if before != self.sel {
+                    if before != (self.sel, self.multi, self.multi_sel.clone()) {
                         self.analysis = None;
                         self.last_export = None;
+                        self.last_batch = None;
                         self.list_saved = None;
-                        self.load_scenarios();
+                        if before.0 != self.sel {
+                            self.load_scenarios();
+                        }
                     }
                     ui.end_row();
 
@@ -466,7 +602,9 @@ impl App {
                     ui.end_row();
 
                     ui.label("");
-                    if self.scen_mode {
+                    if self.scen_mode && self.multi {
+                        ui.label("všechny scénáře vybraných tratí");
+                    } else if self.scen_mode {
                         ui.horizontal(|ui| {
                             ui.label("Scénář:");
                             let text = match self.scen_sel.and_then(|i| self.scenarios.get(i)) {
@@ -491,16 +629,23 @@ impl App {
                 });
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    let label = if self.scen_mode { "🔍 Analyzovat scénáře" } else { "🔍 Analyzovat trať" };
-                    if ui.add_enabled(self.sel.is_some(), egui::Button::new(RichText::new(label).size(15.0))).clicked() {
+                    let label = match (self.multi, self.scen_mode) {
+                        (true, true) => format!("🔍 Analyzovat scénáře {} tratí", self.multi_sel.len()),
+                        (true, false) => format!("🔍 Analyzovat {} tratí", self.multi_sel.len()),
+                        (false, true) => "🔍 Analyzovat scénáře".into(),
+                        (false, false) => "🔍 Analyzovat trať".into(),
+                    };
+                    let can = if self.multi { !self.multi_sel.is_empty() } else { self.sel.is_some() };
+                    if ui.add_enabled(can, egui::Button::new(RichText::new(label).size(15.0))).clicked() {
                         self.start_analysis(ctx);
                     }
                     ui.add_space(20.0);
                     if ui
-                        .button(RichText::new("📥 Načíst seznam z jiného PC…").size(15.0))
+                        .button(RichText::new("📥 Načíst seznamy z jiného PC…").size(15.0))
                         .on_hover_text(
-                            "Načte seznam chybějících objektů uložený na jiném PC a vyexportuje \
-                             jen ty objekty, které má tento PC (bez DLC).",
+                            "Načte jeden nebo více seznamů chybějících objektů (v dialogu lze vybrat \
+                             víc souborů najednou) a vyexportuje jen ty objekty, které má tento PC (bez DLC). \
+                             Objekty společné více seznamům se zkopírují jen jednou.",
                         )
                         .clicked()
                     {
@@ -612,13 +757,20 @@ impl App {
                         ui.radio_value(&mut self.only_needed, true, "jen potřebné soubory použitých objektů (doporučeno)");
                         ui.radio_value(&mut self.only_needed, false, "celé složky");
                     });
+                    if a.routes.len() > 1 {
+                        ui.horizontal(|ui| {
+                            ui.label("Více tratí:");
+                            ui.radio_value(&mut self.split_export, false, "jeden společný ZIP (objekty se neopakují)");
+                            ui.radio_value(&mut self.split_export, true, "ZIP pro každou trať zvlášť");
+                        });
+                    }
                     ui.horizontal(|ui| {
                         if a.from_list.is_none() {
-                            let official = a.route.official;
-                            let text = if a.scope.scenarios_only() {
-                                "Přiložit i soubory scénářů (Content\\Routes\\…\\Scenarios)"
-                            } else {
-                                "Přiložit i samotnou trať (Content\\Routes)"
+                            let official = a.routes.iter().all(|r| r.official);
+                            let text = match (a.scope.scenarios_only(), a.routes.len() > 1) {
+                                (true, _) => "Přiložit i soubory scénářů (Content\\Routes\\…\\Scenarios)",
+                                (false, false) => "Přiložit i samotnou trať (Content\\Routes)",
+                                (false, true) => "Přiložit i samotné tratě (Content\\Routes, kromě oficiálních)",
                             };
                             ui.add_enabled_ui(!official, |ui| {
                                 ui.checkbox(&mut self.include_route, text);
@@ -712,17 +864,20 @@ impl eframe::App for App {
 }
 
 /// Režim příkazové řádky (pro testování):
-///   ts-objekty-export --cli <RailWorks> <GUID trati> [výstupní složka] [volby]
-///   ts-objekty-export --cli <RailWorks> --seznam <seznam.json> [výstupní složka] [volby]
-/// Volby: --cele (celé složky), --jen-scenare, --scenar <GUID>, --ulozit-seznam <soubor.json>
+///   ts-objekty-export --cli <RailWorks> <GUID[,GUID…]> [výstupní složka] [volby]
+///   ts-objekty-export --cli <RailWorks> --seznam <a.json[,b.json…]> [výstupní složka] [volby]
+/// Volby: --cele (celé složky), --jen-scenare, --scenar <GUID>, --ulozit-seznam <soubor.json>,
+///        --zvlast (u více tratí ZIP pro každou trať)
 fn run_cli(raw: &[String]) -> i32 {
     println!("{}\n", export::WARNING);
     let mut pos: Vec<&String> = Vec::new();
     let (mut full, mut scen_only, mut scen, mut save_to, mut list_in) = (false, false, None, None, None);
+    let mut split = false;
     let mut it = raw.iter();
     while let Some(x) = it.next() {
         match x.as_str() {
             "--cele" => full = true,
+            "--zvlast" => split = true,
             "--jen-scenare" => scen_only = true,
             "--scenar" => scen = it.next().cloned(),
             "--ulozit-seznam" => save_to = it.next().cloned(),
@@ -735,24 +890,44 @@ fn run_cli(raw: &[String]) -> i32 {
     let wl = dlc::Whitelist::load();
     let prog = |m: &str, _f: f32| eprintln!("  {m}");
     let (r, out) = if let Some(lp) = list_in {
-        let l = match list::MissingList::load(&PathBuf::from(lp)) {
-            Ok(l) => l,
-            Err(e) => {
-                eprintln!("Chyba: {e}");
-                return 1;
+        // více seznamů oddělených čárkou
+        let mut lists = Vec::new();
+        for p in lp.split(',') {
+            match list::MissingList::load(&PathBuf::from(p)) {
+                Ok(l) => lists.push(l),
+                Err(e) => {
+                    eprintln!("Chyba ({p}): {e}");
+                    return 1;
+                }
             }
-        };
-        println!("Seznam: {} objektů v {} složkách (rozsah: {})", l.objects(), l.items.len(), l.scope_desc);
+        }
+        let l = list::MissingList::merge(lists);
+        println!(
+            "Seznam: {} objektů v {} složkách, sloučeno seznamů: {} (rozsah: {})",
+            l.objects(),
+            l.items.len(),
+            l.merged,
+            l.scope_desc
+        );
         (list::analyze_list(&rw, &l, &rules, &wl, &prog), pos.get(1))
     } else {
-        let Some(guid) = pos.get(1) else {
+        let Some(guids) = pos.get(1) else {
             eprintln!("Chybí GUID trati.");
             return 1;
         };
-        let Some(route) = scan::list_routes(&rw).into_iter().find(|r| r.guid.eq_ignore_ascii_case(guid)) else {
-            eprintln!("Trať {guid} nenalezena.");
-            return 1;
-        };
+        // více tratí oddělených čárkou
+        let all = scan::list_routes(&rw);
+        let mut routes = Vec::new();
+        for g in guids.split(',') {
+            match all.iter().find(|r| r.guid.eq_ignore_ascii_case(g)) {
+                Some(r) => routes.push(r.clone()),
+                None => {
+                    eprintln!("Trať {g} nenalezena.");
+                    return 1;
+                }
+            }
+        }
+        let route = routes[0].clone();
         let scope = if scen_only || scen.is_some() {
             let only = scen.map(|g| {
                 let name = scan::list_scenarios(&route)
@@ -766,10 +941,31 @@ fn run_cli(raw: &[String]) -> i32 {
         } else {
             Scope::Route { include_scenarios: true }
         };
-        for (g, n) in scan::list_scenarios(&route) {
-            println!("  scénář {g}  {n}");
+        if routes.len() == 1 {
+            for (g, n) in scan::list_scenarios(&route) {
+                println!("  scénář {g}  {n}");
+            }
         }
-        (scan::analyze(&rw, &route, &scope, &rules, &wl, &prog), pos.get(2))
+        if split && routes.len() > 1 {
+            // ZIP pro každou trať zvlášť
+            let Some(out) = pos.get(2) else {
+                eprintln!("Chybí výstupní složka.");
+                return 1;
+            };
+            let o = ExportOptions { out_dir: PathBuf::from(out), include_route: false, delete_folder: false, only_needed: !full };
+            let mut fail = 0;
+            for r in &routes {
+                match scan::analyze(&rw, r, &scope, &rules, &wl, &prog).and_then(|a| export::export(&a, &o, &prog)) {
+                    Ok(x) => println!("Export {}: {} souborů, {} -> {}", r.name, x.files, fmt_size(x.bytes), x.zip.display()),
+                    Err(e) => {
+                        fail += 1;
+                        println!("Chyba {}: {e}", r.name);
+                    }
+                }
+            }
+            return if fail == 0 { 0 } else { 1 };
+        }
+        (scan::analyze_many(&rw, &routes, &scope, &rules, &wl, &prog), pos.get(2))
     };
     let a = match r {
         Ok(a) => a,

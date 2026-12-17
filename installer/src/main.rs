@@ -124,24 +124,92 @@ fn install(dir: &Path, desktop: Option<bool>) -> Result<PathBuf, String> {
     Ok(exe)
 }
 
+/// Soubory, které program do své složky zapisuje. Maže se jen tohle – nikdy celá složka,
+/// kdyby ji uživatel zvolil třeba jako Dokumenty.
+const OWN_FILES: &[&str] = &[
+    EXE_NAME,
+    UNINST_NAME,
+    "dlc_seznam.txt",
+    "potvrzeny_freeware.txt",
+    "vynechane_slozky.txt",
+];
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => false,
+    }
+}
+
+fn base64(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in data.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            if i <= c.len() {
+                out.push(T[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// Skript, který počká, až se odinstalátor ukončí (uživatel zavře okno), smaže ho
+/// a pak odstraní složku – ale jen pokud zůstala prázdná.
+fn cleanup_script(pid: u32, files: &[PathBuf], dir: &Path) -> String {
+    let q = |p: &Path| format!("'{}'", p.display().to_string().replace('\'', "''"));
+    let mut s = format!("Wait-Process -Id {pid} -ErrorAction SilentlyContinue\n");
+    for f in files {
+        s.push_str(&format!(
+            "for ($i = 0; $i -lt 40 -and (Test-Path -LiteralPath {0}); $i++) {{ \
+             try {{ Remove-Item -LiteralPath {0} -Force -ErrorAction Stop }} catch {{ Start-Sleep -Milliseconds 500 }} }}\n",
+            q(f)
+        ));
+    }
+    // neprázdnou složku (cizí soubory) necháme být
+    s.push_str(&format!("try {{ [IO.Directory]::Delete({}) }} catch {{ }}\nexit 0\n", q(dir)));
+    s
+}
+
 fn uninstall() -> Result<(), String> {
-    let dir = registered_dir().or_else(|| std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)));
+    let me = std::env::current_exe().ok();
+    let dir = registered_dir().or_else(|| me.as_ref().and_then(|p| p.parent().map(Path::to_path_buf)));
+    let mut deferred = Vec::new();
+    if let Some(dir) = &dir {
+        // Běžící program nejde smazat – pak raději nic neměnit a říct to uživateli.
+        let exe = dir.join(EXE_NAME);
+        if exe.exists() && fs::remove_file(&exe).is_err() {
+            return Err("Program TS Objekty Export je právě spuštěný. Zavřete ho a spusťte odinstalaci znovu.".into());
+        }
+        for f in OWN_FILES {
+            let p = dir.join(f);
+            if !p.exists() {
+                continue;
+            }
+            if me.as_deref().map(|m| same_file(m, &p)).unwrap_or(false) || fs::remove_file(&p).is_err() {
+                // sami sebe smazat nemůžeme – smaže se po ukončení
+                deferred.push(p);
+            }
+        }
+    }
     for l in [start_menu_lnk(), desktop_lnk()].into_iter().flatten() {
         let _ = fs::remove_file(l);
     }
     let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(REG_KEY);
+
     if let Some(dir) = dir {
-        // Sami sebe smazat nemůžeme – složku smaže cmd chvíli po našem ukončení.
-        if dir.join(EXE_NAME).exists() || dir.join(UNINST_NAME).exists() {
-            let _ = fs::remove_file(dir.join(EXE_NAME));
-            Command::new("cmd")
-                .args(["/c", "ping -n 3 127.0.0.1 >nul & rmdir /s /q"])
-                .arg(&dir)
-                .current_dir(std::env::temp_dir())
-                .creation_flags(CREATE_NO_WINDOW)
-                .spawn()
-                .map_err(|e| e.to_string())?;
-        }
+        let script = cleanup_script(std::process::id(), &deferred, &dir);
+        let utf16: Vec<u8> = script.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+        Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand"])
+            .arg(base64(&utf16))
+            .current_dir(std::env::temp_dir())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Nelze dokončit mazání: {e}"))?;
     }
     Ok(())
 }
@@ -184,7 +252,19 @@ impl eframe::App for App {
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         ui.label("Složka:");
-                        ui.add(egui::TextEdit::singleline(&mut self.dir).desired_width(330.0));
+                        ui.add(egui::TextEdit::singleline(&mut self.dir).desired_width(300.0));
+                        if ui.button("Procházet…").clicked() {
+                            let start = PathBuf::from(self.dir.trim());
+                            let mut dlg = rfd::FileDialog::new().set_title("Kam nainstalovat TS Objekty Export");
+                            if let Some(parent) = start.parent().filter(|p| p.exists()) {
+                                dlg = dlg.set_directory(parent);
+                            }
+                            if let Some(p) = dlg.pick_folder() {
+                                // do vybrané složky přidáme vlastní podsložku programu
+                                let named = p.file_name().map(|n| n.to_string_lossy() == APP_NAME).unwrap_or(false);
+                                self.dir = if named { p } else { p.join(APP_NAME) }.display().to_string();
+                            }
+                        }
                     });
                     ui.checkbox(&mut self.desktop, "Zástupce na ploše");
                     ui.checkbox(&mut self.run_after, "Spustit po instalaci");
@@ -214,7 +294,7 @@ impl eframe::App for App {
                     }
                 }
                 Screen::Uninstall => {
-                    ui.label("Opravdu odinstalovat? Smaže se program i jeho nastavení (seznam DLC, potvrzený freeware).");
+                    ui.label("Opravdu odinstalovat? Smaže se program i jeho nastavení (seznam DLC, potvrzený freeware, vynechané složky).");
                     ui.label("Vaše exportované ZIPy ani RailWorks se nemění.");
                     ui.horizontal(|ui| {
                         if ui.button("Odinstalovat").clicked() {
@@ -230,6 +310,7 @@ impl eframe::App for App {
                 }
                 Screen::Uninstalled => {
                     ui.label("✔ Odinstalováno.");
+                    ui.label("Zbylé soubory se smažou po zavření tohoto okna.");
                     if ui.button("Zavřít").clicked() {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
@@ -263,7 +344,36 @@ fn run_gui(screen: Screen) -> eframe::Result<()> {
             .with_title(format!("{APP_NAME} – instalace")),
         ..Default::default()
     };
-    eframe::run_native(APP_NAME, opts, Box::new(|_cc| Ok(Box::new(app))))
+    eframe::run_native(
+        APP_NAME,
+        opts,
+        Box::new(|cc| {
+            install_fallback_fonts(&cc.egui_ctx);
+            Ok(Box::new(app))
+        }),
+    )
+}
+
+/// Záložní systémová písma pro symboly, které výchozí písmo egui nemá (✔, ⚠ …).
+fn install_fallback_fonts(ctx: &egui::Context) {
+    let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
+    let mut fonts = egui::FontDefinitions::default();
+    let mut added = Vec::new();
+    for (name, file) in [("segoe_ui_symbol", "seguisym.ttf"), ("segoe_ui", "segoeui.ttf")] {
+        if let Ok(data) = fs::read(PathBuf::from(&windir).join("Fonts").join(file)) {
+            fonts.font_data.insert(name.to_owned(), std::sync::Arc::new(egui::FontData::from_owned(data)));
+            added.push(name.to_owned());
+        }
+    }
+    if added.is_empty() {
+        return;
+    }
+    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+        if let Some(list) = fonts.families.get_mut(&family) {
+            list.extend(added.iter().cloned());
+        }
+    }
+    ctx.set_fonts(fonts);
 }
 
 fn main() -> eframe::Result<()> {
@@ -295,4 +405,49 @@ fn main() -> eframe::Result<()> {
         };
     }
     run_gui(Screen::Install)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base64_ok() {
+        assert_eq!(base64(b"Man"), "TWFu");
+        assert_eq!(base64(b"Ma"), "TWE=");
+        assert_eq!(base64(b"M"), "TQ==");
+    }
+
+    /// Simulace: odinstalátor ještě běží (proces), po jeho skončení se smaže jen
+    /// náš soubor; složka s cizím souborem zůstane, prázdná složka zmizí.
+    #[test]
+    fn cleanup_waits_and_keeps_foreign_files() {
+        let base = std::env::temp_dir().join("ts uninstall test 'x'");
+        let _ = fs::remove_dir_all(&base);
+        let keep = base.join("se souborem");
+        let empty = base.join("prazdna");
+        for d in [&keep, &empty] {
+            fs::create_dir_all(d).unwrap();
+            fs::write(d.join(UNINST_NAME), b"x").unwrap();
+        }
+        fs::write(keep.join("moje.txt"), b"cizi").unwrap();
+        for d in [&keep, &empty] {
+            let mut holder = Command::new("ping").args(["-n", "3", "127.0.0.1"]).spawn().unwrap();
+            let script = cleanup_script(holder.id(), &[d.join(UNINST_NAME)], d);
+            let utf16: Vec<u8> = script.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+            let t = Instant::now();
+            let st = Command::new("powershell")
+                .args(["-NoProfile", "-NonInteractive", "-EncodedCommand"])
+                .arg(base64(&utf16))
+                .status()
+                .unwrap();
+            assert!(st.success());
+            assert!(t.elapsed() >= Duration::from_millis(1500), "skript nepočkal na proces");
+            let _ = holder.wait();
+        }
+        assert!(!keep.join(UNINST_NAME).exists());
+        assert!(keep.join("moje.txt").exists(), "cizí soubor se nesmí smazat");
+        assert!(!empty.exists(), "prázdná složka má zmizet");
+        let _ = fs::remove_dir_all(&base);
+    }
 }

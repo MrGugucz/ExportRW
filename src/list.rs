@@ -27,6 +27,8 @@ pub struct MissingList {
     /// Co se na PC 1 analyzovalo (např. "jen scénáře").
     pub scope_desc: String,
     pub items: Vec<ListItem>,
+    /// Kolik seznamů bylo sloučeno (1 = jeden seznam).
+    pub merged: usize,
 }
 
 impl MissingList {
@@ -68,12 +70,17 @@ impl MissingList {
         }
         items.sort_by_key(|i| (i.provider.to_lowercase(), i.product.to_lowercase()));
         MissingList {
-            route_name: a.route.name.clone(),
+            route_name: if a.routes.len() > 1 {
+                a.routes.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(" + ")
+            } else {
+                a.route.name.clone()
+            },
             route_guid: a.route.guid.clone(),
             created: crate::export::now_string(),
             app_version: env!("CARGO_PKG_VERSION").to_string(),
             scope_desc: a.scope.describe(),
             items,
+            merged: 1,
         }
     }
 
@@ -141,7 +148,59 @@ impl MissingList {
             app_version: s(&v["app_version"]),
             scope_desc: s(&v["scope"]),
             items,
+            merged: 1,
         })
+    }
+
+    /// Sloučí několik seznamů (např. od více kamarádů nebo z více tratí) do jednoho.
+    /// Stejné objekty se spojí, takže se vyexportují jen jednou.
+    pub fn merge(lists: Vec<MissingList>) -> MissingList {
+        if lists.len() == 1 {
+            return lists.into_iter().next().unwrap();
+        }
+        let n = lists.len();
+        let mut map: std::collections::BTreeMap<(String, String), ListItem> = Default::default();
+        let mut names: Vec<String> = Vec::new();
+        let mut scopes: Vec<String> = Vec::new();
+        let app_version = lists.first().map(|l| l.app_version.clone()).unwrap_or_default();
+        let created = lists.first().map(|l| l.created.clone()).unwrap_or_default();
+        for l in lists {
+            if !l.route_name.is_empty() && !names.contains(&l.route_name) {
+                names.push(l.route_name.clone());
+            }
+            if !l.scope_desc.is_empty() && !scopes.contains(&l.scope_desc) {
+                scopes.push(l.scope_desc.clone());
+            }
+            for it in l.items {
+                let k = (it.provider.to_lowercase(), it.product.to_lowercase());
+                match map.get_mut(&k) {
+                    Some(e) => {
+                        e.folder_missing |= it.folder_missing;
+                        for b in it.blueprints {
+                            if !e.blueprints.iter().any(|x| x.eq_ignore_ascii_case(&b)) {
+                                e.blueprints.push(b);
+                            }
+                        }
+                    }
+                    None => {
+                        map.insert(k, it);
+                    }
+                }
+            }
+        }
+        MissingList {
+            route_name: match names.len() {
+                1 => names.remove(0),
+                2 | 3 => names.join(" + "),
+                _ => format!("Více seznamů ({n})"),
+            },
+            route_guid: String::new(),
+            created,
+            app_version,
+            scope_desc: scopes.join("; "),
+            items: map.into_values().collect(),
+            merged: n,
+        }
     }
 
     pub fn to_refs(&self) -> RefSet {
@@ -160,6 +219,7 @@ impl MissingList {
             app_version: self.app_version.clone(),
             objects: self.objects(),
             scope_desc: self.scope_desc.clone(),
+            lists: self.merged,
         }
     }
 }

@@ -201,6 +201,8 @@ pub fn parse_refs(
         if t.trim_start().starts_with('<') {
             xml::walk(&t, &mut c);
             Ok(())
+        } else if data.is_empty() {
+            Err("prázdný soubor (0 bajtů) – chyba v datech trati".into())
         } else {
             Err("neznámý formát souboru (není SERZ ani XML)".into())
         }
@@ -427,6 +429,8 @@ impl ProductEntry {
 pub struct Analysis {
     pub railworks: PathBuf,
     pub route: RouteInfo,
+    /// Analyzované tratě (jedna, nebo víc při hromadném zpracování; prázdné u seznamu z jiného PC).
+    pub routes: Vec<RouteInfo>,
     pub scope: Scope,
     pub products: Vec<ProductEntry>,
     pub route_files_scanned: usize,
@@ -860,6 +864,65 @@ pub fn analyze(
     wl: &Whitelist,
     progress: Progress,
 ) -> Result<Analysis, String> {
+    let (refs, total, errors) = collect_route_refs(route, scope, progress)?;
+    let mut a = resolve_refs(rw, route.clone(), scope.clone(), refs, total, errors, rules, wl, progress, None)?;
+    a.routes = vec![route.clone()];
+    Ok(a)
+}
+
+/// Více tratí najednou: odkazy všech tratí se sloučí, takže každý objekt je ve výsledku jen jednou.
+/// Trať, která v daném rozsahu nemá nic ke čtení (např. bez scénářů), se přeskočí a zapíše do chyb.
+pub fn analyze_many(
+    rw: &Path,
+    routes: &[RouteInfo],
+    scope: &Scope,
+    rules: &Rules,
+    wl: &Whitelist,
+    progress: Progress,
+) -> Result<Analysis, String> {
+    if routes.len() == 1 {
+        return analyze(rw, &routes[0], scope, rules, wl, progress);
+    }
+    let n = routes.len();
+    let mut refs = RefSet::default();
+    let mut total = 0;
+    let mut errors = Vec::new();
+    let mut used = Vec::new();
+    for (i, r) in routes.iter().enumerate() {
+        let sub = |m: &str, f: f32| {
+            progress(&format!("[{}/{n}] {}: {m}", i + 1, r.name), (i as f32 + f * 2.0) / n as f32 * 0.5)
+        };
+        match collect_route_refs(r, scope, &sub) {
+            Ok((rs, t, e)) => {
+                refs.merge(rs);
+                total += t;
+                errors.extend(e);
+                used.push(r.clone());
+            }
+            Err(e) => errors.push((format!("Trať {}", r.name), e)),
+        }
+    }
+    if used.is_empty() {
+        return Err("Žádná z vybraných tratí nemá v tomto rozsahu co číst.".into());
+    }
+    let combined = RouteInfo {
+        guid: String::new(),
+        dir: PathBuf::new(),
+        name: format!("Více tratí ({})", used.len()),
+        official: true, // přikládání tratí řeší export pro každou trať zvlášť
+    };
+    let mut a = resolve_refs(rw, combined, scope.clone(), refs, total, errors, rules, wl, progress, None)?;
+    a.routes = used;
+    Ok(a)
+}
+
+/// Fáze 1: přečte soubory jedné trati (v daném rozsahu) a posbírá odkazy na objekty.
+#[allow(clippy::type_complexity)]
+fn collect_route_refs(
+    route: &RouteInfo,
+    scope: &Scope,
+    progress: Progress,
+) -> Result<(RefSet, usize, Vec<(String, String)>), String> {
     progress("Hledám soubory trati…", 0.0);
     let mut all = Vec::new();
     walk_files(&route.dir, &mut all);
@@ -920,7 +983,7 @@ pub fn analyze(
         refs.merge(rs);
         errors.extend(e);
     }
-    resolve_refs(rw, route.clone(), scope.clone(), refs, total, errors, rules, wl, progress, None)
+    Ok((refs, total, errors))
 }
 
 /// Odkud pochází seznam objektů, když se analyzuje podle importovaného seznamu z jiného PC.
@@ -930,6 +993,8 @@ pub struct ListSource {
     pub app_version: String,
     pub objects: usize,
     pub scope_desc: String,
+    /// Počet sloučených seznamů.
+    pub lists: usize,
 }
 
 /// Fáze 2: najde složky v Assets, projde objekty i jejich závislosti a soubory.
@@ -1031,6 +1096,7 @@ pub fn resolve_refs(
     let mut a = Analysis {
         railworks: rw.to_path_buf(),
         route,
+        routes: Vec::new(),
         scope,
         products: ctx.products.into_values().collect(),
         route_files_scanned: total,

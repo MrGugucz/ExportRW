@@ -22,9 +22,15 @@ když sedí její podpis (Ed25519).
    **Kopírovat**. Volba se pamatuje v `vynechane_slozky.txt` vedle programu.
 4. **Exportovat a zabalit do ZIP**. ZIP jde rozbalit přímo do složky RailWorks.
 
+### Více tratí najednou
+Zaškrtněte **více tratí najednou** a vyberte tratě (jde i hledat). Při exportu zvolíte
+**jeden společný ZIP** (objekty společné více tratím jsou v něm jen jednou), nebo
+**ZIP pro každou trať zvlášť**.
+
 ### Doplnění chybějících objektů z jiného PC
 1. Na PC, kterému objekty chybí: analýza → **Uložit seznam chybějících** (soubor `.json`).
-2. Seznam přeneste na PC, které objekty má, a dejte **Načíst seznam z jiného PC**.
+2. Seznam přeneste na PC, které objekty má, a dejte **Načíst seznamy z jiného PC**.
+   V dialogu jde vybrat i víc seznamů najednou, stejné objekty se zkopírují jen jednou.
 3. Export obsahuje jen objekty ze seznamu, které tento PC má (DLC nikdy).
 
 Seznam blokovaného DLC je v `dlc_seznam.txt` vedle programu a dá se doplnit.

@@ -89,15 +89,31 @@ pub fn readme(a: &Analysis, o: &ExportOptions, route_copied: bool, files: u64, b
         l(line);
     }
     l("");
-    l(&format!("Trať:            {}", a.route.name));
-    l(&format!("GUID trati:      {}", a.route.guid));
+    if a.routes.len() > 1 {
+        l(&format!("Tratě ({}), objekty společné více tratím jsou v ZIPu jen jednou:", a.routes.len()));
+        for r in &a.routes {
+            l(&format!("                 {}   ({})", r.name, r.guid));
+        }
+    } else {
+        l(&format!("Trať:            {}", a.route.name));
+        if !a.route.guid.is_empty() {
+            l(&format!("GUID trati:      {}", a.route.guid));
+        }
+    }
     l(&format!("Vytvořeno:       {}", now_string()));
     if let Some(src) = &a.from_list {
         l("Typ exportu:     DOPLNĚNÍ podle seznamu chybějících objektů z jiného PC");
-        l(&format!(
-            "Seznam:          {} objektů, vytvořen {} (verze programu {})",
-            src.objects, src.created, src.app_version
-        ));
+        if src.lists > 1 {
+            l(&format!(
+                "Seznamy:         {} sloučených seznamů, celkem {} objektů (každý jen jednou)",
+                src.lists, src.objects
+            ));
+        } else {
+            l(&format!(
+                "Seznam:          {} objektů, vytvořen {} (verze programu {})",
+                src.objects, src.created, src.app_version
+            ));
+        }
         if !src.scope_desc.is_empty() {
             l(&format!("Rozsah na PC 1:  {}", src.scope_desc));
         }
@@ -109,7 +125,7 @@ pub fn readme(a: &Analysis, o: &ExportOptions, route_copied: bool, files: u64, b
             "{what}: {}",
             if route_copied {
                 "přiloženy (Content\\Routes\\GUID…)"
-            } else if o.include_route && a.route.official {
+            } else if o.include_route && a.routes.iter().all(|r| r.official) {
                 "NEPŘILOŽENY – trať je oficiální/DLC"
             } else {
                 "nepřiloženy"
@@ -314,6 +330,10 @@ fn unique(base: &Path, name: &str, ext: &str) -> PathBuf {
 }
 
 pub fn export(a: &Analysis, o: &ExportOptions, progress: Progress) -> Result<ExportResult, String> {
+    let routes_to_copy = o.include_route && a.from_list.is_none() && a.routes.iter().any(|r| !r.official);
+    if !routes_to_copy && !a.products.iter().any(|p| p.status() == Status::Copy) {
+        return Err("Není co kopírovat – všechny použité objekty jsou DLC, vynechané nebo tady chybí.".into());
+    }
     fs::create_dir_all(&o.out_dir).map_err(|e| format!("Nelze vytvořit výstupní složku: {e}"))?;
     let base = format!("{}_{}", sanitize(&a.route.name), if a.from_list.is_some() { "doplneni" } else if a.scope.scenarios_only() { "vozidla" } else { "objekty" });
     let folder = unique(&o.out_dir, &base, "");
@@ -359,16 +379,21 @@ pub fn export(a: &Analysis, o: &ExportOptions, progress: Progress) -> Result<Exp
             }
         }
     }
-    // Trať, nebo jen složka scénářů / jednoho scénáře (nikdy u oficiální/DLC trati ani u seznamu).
-    let route_copied = o.include_route && !a.route.official && a.from_list.is_none();
-    if route_copied {
+    // Tratě, nebo jen složky scénářů / jednoho scénáře (nikdy oficiální/DLC tratě ani u seznamu).
+    let to_copy: Vec<_> = if o.include_route && a.from_list.is_none() {
+        a.routes.iter().filter(|r| !r.official).collect()
+    } else {
+        Vec::new()
+    };
+    let route_copied = !to_copy.is_empty();
+    for r in to_copy {
         let (src_dir, dst_dir) = {
-            let dst = folder.join("Content").join("Routes").join(&a.route.guid);
+            let dst = folder.join("Content").join("Routes").join(&r.guid);
             match &a.scope {
-                Scope::Route { .. } => (a.route.dir.clone(), dst),
-                Scope::Scenarios { only: None } => (a.route.dir.join("Scenarios"), dst.join("Scenarios")),
+                Scope::Route { .. } => (r.dir.clone(), dst),
+                Scope::Scenarios { only: None } => (r.dir.join("Scenarios"), dst.join("Scenarios")),
                 Scope::Scenarios { only: Some((g, _)) } => {
-                    (a.route.dir.join("Scenarios").join(g), dst.join("Scenarios").join(g))
+                    (r.dir.join("Scenarios").join(g), dst.join("Scenarios").join(g))
                 }
             }
         };
