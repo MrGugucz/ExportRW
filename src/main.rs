@@ -532,7 +532,7 @@ impl App {
                 ui.label(RichText::new(format!("verze {}  ·  GNU GPL v3", update::current())).weak()).on_hover_text(
                     "Svobodný software pod licencí GNU GPL verze 3 – smíte ho používat, upravovat a šířit \
                      podle jejích podmínek. Je poskytován BEZ JAKÉKOLI ZÁRUKY.\n\
-                     Zdrojový kód a plné znění licence: github.com/MrGugucz/ts-objekty-export\n\n\
+                     Zdrojový kód a plné znění licence: github.com/MrGugucz/ExportRW\n\n\
                      Licence se týká jen tohoto programu, ne objektů, které jím kopírujete – ty patří \
                      jejich autorům.",
                 );

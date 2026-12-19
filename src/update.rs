@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 /// GitHub repozitář „vlastník/název“, ze kterého se stahují aktualizace.
-pub const REPO: &str = "MrGugucz/ts-objekty-export";
+pub const REPO: &str = "MrGugucz/ExportRW";
 pub const SETUP_ASSET: &str = "ts-objekty-setup.exe";
 const PUBLIC_KEY_HEX: &str = include_str!("../update_public_key.txt");
 
