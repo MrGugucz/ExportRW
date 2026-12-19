@@ -1177,8 +1177,29 @@ impl App {
                                     Status::NotInstalled => ("– chybí", Color32::GRAY),
                                     Status::Unused => ("○ nepoužito", Color32::GRAY),
                                 };
+                                // ⚠ = kopíruje se, ale některé objekty chybí nebo jim chybí textura/model
+                                let warn = p.status() == Status::Copy && (!p.missing.is_empty() || !p.incomplete.is_empty());
                                 cell(ui, w[1], |ui| {
-                                    trunc_label(ui, RichText::new(txt).color(col));
+                                    if warn {
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 4.0;
+                                            ui.label(RichText::new(txt).color(col));
+                                            let mut tip = Vec::new();
+                                            if !p.missing.is_empty() {
+                                                tip.push(format!("{} objektů v této složce na disku chybí", p.missing.len()));
+                                            }
+                                            if !p.incomplete.is_empty() {
+                                                tip.push(format!("{} objektům chybí textura nebo model", p.incomplete.len()));
+                                            }
+                                            ui.label(RichText::new("⚠").color(Color32::from_rgb(240, 200, 40)).strong())
+                                                .on_hover_text(format!(
+                                                    "{}.\nPodrobnosti po rozkliknutí složky (▶).",
+                                                    tip.join(", ")
+                                                ));
+                                        });
+                                    } else {
+                                        trunc_label(ui, RichText::new(txt).color(col));
+                                    }
                                 });
                                 cell(ui, w[2], |ui| {
                                     let r = ui.add(egui::Label::new(p.rel()).truncate().sense(egui::Sense::click()));
