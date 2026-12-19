@@ -9,7 +9,7 @@ pub struct Release {
 pub const RELEASES: &[Release] = &[
     Release {
         version: "1.4.0",
-        date: "připravuje se",
+        date: "19. 12. 2026",
         changes: &[
             "Program pozná objekty, které v Assets jsou, ale chybí jim textura nebo model. V tabulce \
              jsou označené ⚠ a uloží se do seznamu chybějících, takže je kamarád pošle celé.",
