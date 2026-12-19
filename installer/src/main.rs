@@ -163,6 +163,7 @@ const OWN_FILES: &[&str] = &[
     "vystupni_slozka.txt",
     "potvrzeny_freeware.txt",
     "vynechane_slozky.txt",
+    "nastaveni.dat",
 ];
 
 fn same_file(a: &Path, b: &Path) -> bool {

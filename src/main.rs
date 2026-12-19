@@ -65,9 +65,18 @@ struct App {
     only_needed: bool,
     out_dir: String,
     rules: dlc::Rules,
-    whitelist: dlc::Whitelist,
-    /// složky, které uživatel nechce kopírovat
-    excluded: dlc::Whitelist,
+    /// Vlastní DLC, vynechaní tvůrci a složky, výjimky, potvrzený freeware (nastaveni.dat).
+    settings: dlc::Settings,
+    /// Otevřené okno „Nastavení“.
+    show_settings: bool,
+    /// Políčko pro přidání DLC v okně nastavení + případná chyba.
+    new_dlc: String,
+    new_dlc_err: Option<String>,
+    /// Políčko pro přidání vynechání v okně nastavení + případná chyba.
+    new_excl: String,
+    new_excl_err: Option<String>,
+    /// Informace dole v okně (např. že je potřeba znovu spustit analýzu).
+    notice: Option<String>,
     /// rozbalené řádky tabulky (Assets\Poskytovatel\Produkt malými písmeny)
     expanded: HashSet<String>,
     /// naměřená výška ovládání pod tabulkou výsledků
@@ -93,6 +102,7 @@ impl App {
     fn new() -> Self {
         let (tx, rx) = channel();
         let rw = scan::detect_railworks().map(|p| p.display().to_string()).unwrap_or_default();
+        let settings = dlc::Settings::load();
         // naposledy použitá výstupní složka, jinak Dokumenty\TS_export
         let out = load_out_dir().unwrap_or_else(|| {
             std::env::var("USERPROFILE")
@@ -119,9 +129,14 @@ impl App {
             delete_folder: false,
             only_needed: true,
             out_dir: out,
-            rules: dlc::Rules::load(),
-            whitelist: dlc::Whitelist::load(),
-            excluded: dlc::Whitelist::load_excluded(),
+            rules: settings.rules(),
+            settings,
+            show_settings: false,
+            new_dlc: String::new(),
+            new_dlc_err: None,
+            new_excl: String::new(),
+            new_excl_err: None,
+            notice: None,
             expanded: HashSet::new(),
             below_h: 140.0,
             table_filter: String::new(),
@@ -319,14 +334,15 @@ impl App {
         }
         let l = list::MissingList::merge(lists);
         let rw = PathBuf::from(&self.rw_path);
-        self.rules = dlc::Rules::load();
+        self.rules = self.settings.rules();
         let rules = self.rules.clone();
-        let wl = self.whitelist.clone();
+        let wl = self.settings.freeware_list();
         let tx = self.tx.clone();
         let prog = self.progress_fn(ctx);
         let ctx2 = ctx.clone();
         self.busy = true;
         self.analysis = None;
+        self.notice = None;
         self.last_export = None;
         self.list_saved = None;
         self.error = None;
@@ -347,14 +363,15 @@ impl App {
         let rw = PathBuf::from(&self.rw_path);
         let scope = self.scope();
         self.list_saved = None;
-        self.rules = dlc::Rules::load();
+        self.rules = self.settings.rules();
         let rules = self.rules.clone();
-        let wl = self.whitelist.clone();
+        let wl = self.settings.freeware_list();
         let tx = self.tx.clone();
         let prog = self.progress_fn(ctx);
         let ctx2 = ctx.clone();
         self.busy = true;
         self.analysis = None;
+        self.notice = None;
         self.last_export = None;
         self.error = None;
         self.progress = ("Začínám…".into(), 0.0);
@@ -386,7 +403,7 @@ impl App {
             // a potvrzený freeware jsou uložené v souborech, takže platí stejně).
             let rw = PathBuf::from(&self.rw_path);
             let rules = self.rules.clone();
-            let wl = self.whitelist.clone();
+            let wl = self.settings.freeware_list();
             std::thread::spawn(move || {
                 let n = a.routes.len();
                 let mut out = Vec::new();
@@ -459,8 +476,27 @@ impl App {
                     if ui.button("📜 Co je nového").on_hover_text("Update log – změny ve všech verzích").clicked() {
                         self.show_log = !self.show_log;
                     }
+                    if ui
+                        .button("⚙ Nastavení")
+                        .on_hover_text("Placený obsah (DLC), vynechaní tvůrci a složky, potvrzený freeware")
+                        .clicked()
+                    {
+                        self.show_settings = !self.show_settings;
+                    }
                 });
             });
+            if self.settings.tampered {
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(
+                        Color32::from_rgb(230, 150, 40),
+                        "⚠ Soubor s nastavením (nastaveni.dat) byl upraven mimo aplikaci, proto se nepoužil. \
+                         Zabudované DLC platí dál.",
+                    );
+                    if ui.small_button("Začít s čistým nastavením").clicked() {
+                        self.settings.reset();
+                    }
+                });
+            }
             if let Some(u) = self.update.clone() {
                 ui.horizontal(|ui| {
                     ui.label(
@@ -484,6 +520,7 @@ impl App {
         });
 
         self.changelog_window(ctx);
+        self.settings_window(ctx);
 
         egui::TopBottomPanel::bottom("bottom").show(ctx, |ui| {
             ui.add_space(6.0);
@@ -492,6 +529,9 @@ impl App {
             }
             if let Some(e) = &self.error {
                 ui.colored_label(Color32::from_rgb(220, 60, 40), e);
+            }
+            if let Some(m) = &self.notice {
+                ui.colored_label(Color32::from_rgb(70, 140, 230), m);
             }
             if let Some(batch) = &self.last_batch {
                 let ok = batch.iter().filter(|(_, r)| r.is_ok()).count();
@@ -567,6 +607,177 @@ impl App {
                 });
             });
         self.show_log = open;
+    }
+
+    /// Okno „Nastavení“: vlastní DLC, vynechaní tvůrci (s výjimkami), vynechané složky,
+    /// potvrzený freeware. Ukládá se zašifrovaně do nastaveni.dat.
+    fn settings_window(&mut self, ctx: &egui::Context) {
+        let red = Color32::from_rgb(220, 60, 40);
+        let mut open = self.show_settings;
+        let (mut dlc_changed, mut other_changed) = (false, false);
+        egui::Window::new("Nastavení")
+            .open(&mut open)
+            .collapsible(false)
+            .default_size([620.0, 540.0])
+            .min_width(440.0)
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    // --- DLC ---
+                    ui.label(RichText::new("Placený obsah (DLC) – nikdy se nekopíruje").strong().size(15.0));
+                    ui.label(
+                        RichText::new(format!("Vždy blokováno (nejde vypnout): {}.", dlc::BUILTIN.join(", "))).weak(),
+                    );
+                    ui.horizontal(|ui| {
+                        let r = ui.add(
+                            egui::TextEdit::singleline(&mut self.new_dlc)
+                                .hint_text("Tvůrce nebo Tvůrce\\Složka")
+                                .desired_width(280.0),
+                        );
+                        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if ui.button("Přidat do DLC").clicked() || enter {
+                            match self.settings.add_dlc(&self.new_dlc) {
+                                Ok(()) => {
+                                    self.new_dlc.clear();
+                                    self.new_dlc_err = None;
+                                    dlc_changed = true;
+                                }
+                                Err(e) => self.new_dlc_err = Some(e),
+                            }
+                        }
+                    });
+                    if let Some(e) = &self.new_dlc_err {
+                        ui.colored_label(red, e);
+                    }
+                    let mut remove = None;
+                    if self.settings.dlc.is_empty() {
+                        ui.weak("Zatím jste nic nepřidali.");
+                    }
+                    for d in &self.settings.dlc {
+                        ui.horizontal(|ui| {
+                            if ui.small_button("✖").on_hover_text("Odebrat ze seznamu DLC").clicked() {
+                                remove = Some(d.clone());
+                            }
+                            ui.label(d);
+                        });
+                    }
+                    if let Some(d) = remove {
+                        self.settings.remove_dlc(&d);
+                        dlc_changed = true;
+                    }
+
+                    ui.add_space(8.0);
+                    ui.separator();
+                    // --- vynechaní tvůrci a složky ---
+                    ui.label(RichText::new("Nekopírovat (vynechané)").strong().size(15.0));
+                    ui.label(
+                        RichText::new(
+                            "Celého tvůrce vynecháte i v tabulce pravým tlačítkem na název složky. \
+                             Složky, které od něj přesto chcete, pak v tabulce zaškrtněte – budou tu jako výjimky.",
+                        )
+                        .weak(),
+                    );
+                    ui.horizontal(|ui| {
+                        let r = ui.add(
+                            egui::TextEdit::singleline(&mut self.new_excl)
+                                .hint_text("Tvůrce nebo Tvůrce\\Složka")
+                                .desired_width(280.0),
+                        );
+                        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if ui.button("Vynechat").clicked() || enter {
+                            match self.settings.add_exclusion(&self.new_excl) {
+                                Ok(()) => {
+                                    self.new_excl.clear();
+                                    self.new_excl_err = None;
+                                    other_changed = true;
+                                }
+                                Err(e) => self.new_excl_err = Some(e),
+                            }
+                        }
+                    });
+                    if let Some(e) = &self.new_excl_err {
+                        ui.colored_label(red, e);
+                    }
+                    enum Act {
+                        Creator(String),
+                        Exception(String),
+                        Folder(String),
+                        Freeware(String),
+                    }
+                    let mut act = None;
+                    if self.settings.excluded_creators.is_empty() && self.settings.excluded_folders.is_empty() {
+                        ui.weak("Nic není vynechané.");
+                    }
+                    for c in &self.settings.excluded_creators {
+                        ui.horizontal(|ui| {
+                            if ui.small_button("✖").on_hover_text("Zase kopírovat celého tvůrce").clicked() {
+                                act = Some(Act::Creator(c.clone()));
+                            }
+                            ui.label(format!("{c}   (celý tvůrce)"));
+                        });
+                        let prefix = format!("{c}\\");
+                        for a in self.settings.allowed.iter().filter(|a| a.starts_with(&prefix)) {
+                            ui.horizontal(|ui| {
+                                ui.add_space(28.0);
+                                if ui.small_button("✖").on_hover_text("Zrušit výjimku – složka se nebude kopírovat").clicked() {
+                                    act = Some(Act::Exception(a.clone()));
+                                }
+                                ui.label(RichText::new(format!("✔ výjimka: {a}")).color(Color32::from_rgb(60, 170, 80)));
+                            });
+                        }
+                    }
+                    for f in &self.settings.excluded_folders {
+                        ui.horizontal(|ui| {
+                            if ui.small_button("✖").on_hover_text("Zase kopírovat tuto složku").clicked() {
+                                act = Some(Act::Folder(f.clone()));
+                            }
+                            ui.label(f);
+                        });
+                    }
+
+                    ui.add_space(8.0);
+                    ui.separator();
+                    // --- freeware ---
+                    ui.label(RichText::new("Potvrzený freeware (složky s archivy .ap)").strong().size(15.0));
+                    if self.settings.freeware.is_empty() {
+                        ui.weak("Žádná složka s .ap zatím není potvrzená. Potvrzuje se v tabulce u složky.");
+                    }
+                    for f in &self.settings.freeware {
+                        ui.horizontal(|ui| {
+                            if ui.small_button("✖").on_hover_text("Zrušit potvrzení – složka se zase bude brát jako možné DLC").clicked() {
+                                act = Some(Act::Freeware(f.clone()));
+                            }
+                            ui.label(f);
+                        });
+                    }
+                    if let Some(a) = act {
+                        match a {
+                            Act::Creator(c) => self.settings.set_creator_copy(&c, true),
+                            Act::Exception(f) => self.settings.remove_exception(&f),
+                            Act::Folder(f) => self.settings.include_folder(&f),
+                            Act::Freeware(f) => self.settings.remove_freeware(&f),
+                        }
+                        other_changed = true;
+                    }
+                });
+            });
+        self.show_settings = open;
+        if dlc_changed {
+            self.rules = self.settings.rules();
+            if self.analysis.take().is_some() {
+                self.last_export = None;
+                self.notice = Some("Seznam DLC se změnil – spusťte analýzu znovu.".into());
+            }
+        } else if other_changed {
+            if let Some(a) = &mut self.analysis {
+                let wl = self.settings.freeware_list();
+                for p in &mut a.products {
+                    p.excluded = self.settings.is_excluded(&p.provider, &p.product);
+                    p.confirmed_free = wl.contains(&p.provider, &p.product);
+                }
+                a.sort();
+            }
+            self.last_export = None;
+        }
     }
 
     fn main_content(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, panel_h: f32) {
@@ -738,6 +949,8 @@ impl App {
 
             let mut toggles: Vec<(usize, bool)> = Vec::new();
             let mut excl_toggles: Vec<(usize, bool)> = Vec::new();
+            // (tvůrce, kopírovat) – vynechání / povolení celého tvůrce
+            let mut creator_toggles: Vec<(String, bool)> = Vec::new();
             let mut expand_toggles: Vec<String> = Vec::new();
             let mut measured_below: Option<f32> = None;
             let (mut do_copy_text, mut do_save_text) = (false, false);
@@ -856,7 +1069,14 @@ impl App {
                                     }
                                     if matches!(p.status(), Status::Copy | Status::Excluded | Status::SuspectedDlc) {
                                         let mut c = !p.excluded;
-                                        if ui.checkbox(&mut c, "").changed() {
+                                        if ui
+                                            .checkbox(&mut c, "")
+                                            .on_hover_text(
+                                                "Kopírovat tuto složku. Pravým tlačítkem na název složky \
+                                                 vynecháte celého tvůrce.",
+                                            )
+                                            .changed()
+                                        {
                                             excl_toggles.push((i, c));
                                         }
                                     }
@@ -877,6 +1097,22 @@ impl App {
                                     if r.clicked() && !p.blueprints.is_empty() {
                                         expand_toggles.push(rk.clone());
                                     }
+                                    if p.known_dlc.is_none() {
+                                        let excluded = self.settings.creator_excluded(&p.provider);
+                                        r.context_menu(|ui| {
+                                            let prov = &p.provider;
+                                            if !excluded {
+                                                if ui.button(format!("⊘ Vynechat celého tvůrce {prov}")).clicked() {
+                                                    creator_toggles.push((prov.clone(), false));
+                                                    ui.close_menu();
+                                                }
+                                                ui.weak("Pak můžete zaškrtnout složky, které od něj chcete.");
+                                            } else if ui.button(format!("✔ Zase kopírovat celého tvůrce {prov}")).clicked() {
+                                                creator_toggles.push((prov.clone(), true));
+                                                ui.close_menu();
+                                            }
+                                        });
+                                    }
                                 });
                                 cell(ui, w[3], |ui| {
                                     ui.label(p.blueprints.len().to_string());
@@ -896,6 +1132,12 @@ impl App {
                                         }
                                     } else if let Some(r) = &p.known_dlc {
                                         trunc_label(ui, format!("pravidlo „{r}“"));
+                                    } else if self.settings.creator_excluded(&p.provider) {
+                                        if p.excluded {
+                                            trunc_label(ui, format!("vynechán celý tvůrce {}", p.provider));
+                                        } else {
+                                            trunc_label(ui, "výjimka – tvůrce je vynechán");
+                                        }
                                     } else if !p.direct {
                                         trunc_label(ui, "závislost jiného objektu");
                                     } else if !p.missing.is_empty() || !p.incomplete.is_empty() {
@@ -1053,9 +1295,22 @@ impl App {
                 // bez přeřazení – řádek zůstane na místě, ať se dá kliknout zpět
                 if let Some(a) = &mut self.analysis {
                     for (i, copy) in excl_toggles {
-                        let p = &mut a.products[i];
-                        p.excluded = !copy;
-                        self.excluded.set(&p.provider, &p.product, !copy);
+                        let p = &a.products[i];
+                        self.settings.set_folder_copy(&p.provider, &p.product, copy);
+                    }
+                    for p in &mut a.products {
+                        p.excluded = self.settings.is_excluded(&p.provider, &p.product);
+                    }
+                }
+                self.last_export = None;
+            }
+            if !creator_toggles.is_empty() {
+                for (prov, copy) in creator_toggles {
+                    self.settings.set_creator_copy(&prov, copy);
+                }
+                if let Some(a) = &mut self.analysis {
+                    for p in &mut a.products {
+                        p.excluded = self.settings.is_excluded(&p.provider, &p.product);
                     }
                 }
                 self.last_export = None;
@@ -1065,7 +1320,7 @@ impl App {
                     for (i, on) in toggles {
                         let p = &mut a.products[i];
                         p.confirmed_free = on;
-                        self.whitelist.set(&p.provider, &p.product, on);
+                        self.settings.set_freeware(&p.provider, &p.product, on);
                     }
                     a.sort();
                 }

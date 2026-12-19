@@ -103,14 +103,21 @@ jen jednou, nebo **samostatný ZIP pro každou trať**.
 
 ## Nastavení a soubory
 
-Všechna nastavení jsou v textových souborech vedle programu a lze je upravit ručně:
+Nastavení se mění v aplikaci tlačítkem **⚙ Nastavení** (vpravo nahoře):
+
+- **Placený obsah (DLC)** – doplnit lze `Tvůrce` (celá složka) nebo `Tvůrce\Složka`. Oficiální obsah
+  a známý payware (Kuju, RSC, DTG, RSDL, AP, JustTrains, Aerosoft, …) je zabudovaný v programu a nejde vypnout.
+- **Vynechaní tvůrci a složky** – celého tvůrce vynecháte i v tabulce pravým tlačítkem na název složky.
+  Složky, které od něj přesto chcete, v tabulce zaškrtněte (výjimek může být libovolně).
+- **Potvrzený freeware** – složky s archivy `.ap`, které jste potvrdili, že nejsou DLC.
 
 | Soubor | Obsah |
 |--------|-------|
-| `dlc_seznam.txt` | Blokovaný obsah – `Poskytovatel` blokuje celou složku, `Poskytovatel\Produkt` jen daný produkt. Kuju, RSC, DTG a RSDL jsou blokováni vždy. |
-| `potvrzeny_freeware.txt` | Složky s archivy `.ap`, které jste potvrdili jako freeware. |
-| `vynechane_slozky.txt` | Složky ručně vyřazené z kopírování. |
+| `nastaveni.dat` | Nastavení výše, uložené zašifrovaně – mění se jen v aplikaci. Ruční úprava se pozná a takové nastavení se nepoužije (zabudované DLC platí vždy). |
 | `vystupni_slozka.txt` | Naposledy použitá výstupní složka. |
+
+Starší verze ukládaly nastavení do `dlc_seznam.txt`, `vynechane_slozky.txt` a `potvrzeny_freeware.txt`.
+Nová verze je při prvním spuštění převezme do `nastaveni.dat` a smaže.
 
 ## Příkazová řádka
 

@@ -1272,9 +1272,9 @@ pub fn resolve_refs(
         parse_errors: errors,
         from_list,
     };
-    let excluded = Whitelist::load_excluded();
+    let settings = dlc::Settings::load();
     for p in &mut a.products {
-        p.excluded = excluded.contains(&p.provider, &p.product);
+        p.excluded = settings.is_excluded(&p.provider, &p.product);
     }
     a.sort();
     progress("Analýza dokončena.", 1.0);

@@ -16,6 +16,13 @@ pub const RELEASES: &[Release] = &[
             "Opraveno kopírování textur, které leží ve složce jiného autora (cesty typu \
              „..\\..\\..\\..\\josef72\\addon\\…“). Dřív se tyto textury nekopírovaly.",
             "Update log: tlačítko „Co je nového“ vpravo nahoře ukazuje změny ve všech verzích.",
+            "Vynechání celého tvůrce: pravým tlačítkem na název složky v tabulce. Složky, které od něj \
+             přesto chcete (třeba i víc), pak jen zaškrtnete.",
+            "Nové okno ⚙ Nastavení: vlastní placený obsah (DLC), vynechaní tvůrci s výjimkami, vynechané \
+             složky a potvrzený freeware na jednom místě.",
+            "Nastavení se ukládá zašifrovaně do nastaveni.dat a mění se jen v aplikaci. Placení tvůrci \
+             (Kuju, DTG, AP, JustTrains, Aerosoft…) jsou zabudovaní a nejdou vypnout. Staré .txt soubory \
+             se převezmou automaticky.",
         ],
     },
     Release {
