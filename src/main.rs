@@ -1180,17 +1180,18 @@ impl eframe::App for App {
 ///   ts-objekty-export --cli <RailWorks> <GUID[,GUID…]> [výstupní složka] [volby]
 ///   ts-objekty-export --cli <RailWorks> --seznam <a.json[,b.json…]> [výstupní složka] [volby]
 /// Volby: --cele (celé složky), --jen-scenare, --scenar <GUID>, --ulozit-seznam <soubor.json>,
-///        --zvlast (u více tratí ZIP pro každou trať)
+///        --zvlast (u více tratí ZIP pro každou trať), --soubory (vypíše potřebné soubory)
 fn run_cli(raw: &[String]) -> i32 {
     println!("{}\n", export::WARNING);
     let mut pos: Vec<&String> = Vec::new();
     let (mut full, mut scen_only, mut scen, mut save_to, mut list_in) = (false, false, None, None, None);
-    let mut split = false;
+    let (mut split, mut list_files) = (false, false);
     let mut it = raw.iter();
     while let Some(x) = it.next() {
         match x.as_str() {
             "--cele" => full = true,
             "--zvlast" => split = true,
+            "--soubory" => list_files = true,
             "--jen-scenare" => scen_only = true,
             "--scenar" => scen = it.next().cloned(),
             "--ulozit-seznam" => save_to = it.next().cloned(),
@@ -1308,6 +1309,11 @@ fn run_cli(raw: &[String]) -> i32 {
             p.missing.len(),
             fmt_size(p.bytes)
         );
+        if list_files {
+            for (f, size) in &p.needed {
+                println!("      {f}\t{size}");
+            }
+        }
     }
     println!("Chyby čtení: {}", a.parse_errors.len());
     for (f, e) in a.parse_errors.iter().take(10) {

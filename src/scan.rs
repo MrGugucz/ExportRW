@@ -21,7 +21,36 @@ fn ext_lc(p: &Path) -> String {
 }
 
 fn norm_path(s: &str) -> String {
-    s.trim().replace('/', "\\").trim_start_matches('\\').to_lowercase()
+    fix_mojibake(s).trim().replace('/', "\\").trim_start_matches('\\').to_lowercase()
+}
+
+/// Horní polovina Windows-1250 (bajty 0x80–0xFF).
+const CP1250_HIGH: [char; 128] = [
+    '€', '\u{81}', '‚', '\u{83}', '„', '…', '†', '‡', '\u{88}', '‰', 'Š', '‹', 'Ś', 'Ť', 'Ž', 'Ź', //
+    '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '\u{98}', '™', 'š', '›', 'ś', 'ť', 'ž', 'ź', //
+    '\u{a0}', 'ˇ', '˘', 'Ł', '¤', 'Ą', '¦', '§', '¨', '©', 'Ş', '«', '¬', '\u{ad}', '®', 'Ż', //
+    '°', '±', '˛', 'ł', '´', 'µ', '¶', '·', '¸', 'ą', 'ş', '»', 'Ľ', '˝', 'ľ', 'ż', //
+    'Ŕ', 'Á', 'Â', 'Ă', 'Ä', 'Ĺ', 'Ć', 'Ç', 'Č', 'É', 'Ę', 'Ë', 'Ě', 'Í', 'Î', 'Ď', //
+    'Đ', 'Ń', 'Ň', 'Ó', 'Ô', 'Ő', 'Ö', '×', 'Ř', 'Ů', 'Ú', 'Ű', 'Ü', 'Ý', 'Ţ', 'ß', //
+    'ŕ', 'á', 'â', 'ă', 'ä', 'ĺ', 'ć', 'ç', 'č', 'é', 'ę', 'ë', 'ě', 'í', 'î', 'ď', //
+    'đ', 'ń', 'ň', 'ó', 'ô', 'ő', 'ö', '÷', 'ř', 'ů', 'ú', 'ű', 'ü', 'ý', 'ţ', '˙',
+];
+
+/// Opraví poškozenou diakritiku v datech trati. Některé editory uložily znak
+/// z Windows-1250 s kódem 0xXX jako U+FFXX (např. „ý“ 0xFD → U+FFFD „�“,
+/// „á“ 0xE1 → U+FFE1 „￡“). Skutečné názvy složek takové znaky nemají,
+/// takže bez opravy by se objekt nenašel, i když na disku je.
+pub fn fix_mojibake(s: &str) -> std::borrow::Cow<'_, str> {
+    if !s.chars().any(|c| ('\u{FF80}'..='\u{FFFF}').contains(&c)) {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    s.chars()
+        .map(|c| match c as u32 {
+            v @ 0xFF80..=0xFFFF => CP1250_HIGH[(v - 0xFF80) as usize],
+            _ => c,
+        })
+        .collect::<String>()
+        .into()
 }
 
 /// Spojí a znormalizuje relativní cesty (řeší `.` a `..`), vše malými písmeny.
@@ -549,7 +578,9 @@ fn list_dirs(dir: &Path) -> HashMap<String, String> {
     m
 }
 
-const PARSEABLE: &[&str] = &["bin", "xml", "geopcdx"];
+/// Soubory, ve kterých se hledají další odkazy. `.XSec` (průřez tunelu, náspu,
+/// zdi…) je SERZ a odkazuje na své textury – bez něj by loftové objekty přišly bez textur.
+const PARSEABLE: &[&str] = &["bin", "xml", "geopcdx", "xsec", "proxybin"];
 
 impl<'a> Ctx<'a> {
     fn new(assets: PathBuf, rules: &'a Rules, wl: &'a Whitelist) -> Self {
@@ -1190,4 +1221,26 @@ pub fn resolve_refs(
     a.sort();
     progress("Analýza dokončena.", 1.0);
     Ok(a)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mojibake_is_repaired() {
+        // skutečné poškozené názvy z dat trati
+        assert_eq!(fix_mojibake("Bujanovsk\u{FFFD}_portal_2"), "Bujanovský_portal_2");
+        assert_eq!(fix_mojibake("straten\u{FFE1}.xml"), "stratená.xml");
+        assert_eq!(fix_mojibake("zsr240076 \u{FF96} k\u{FFF3}pia.xml"), "zsr240076 – kópia.xml");
+        assert_eq!(norm_path("Bujanovsk\u{FFFD}_portal_2\\X.xml"), "bujanovský_portal_2\\x.xml");
+        // běžné názvy zůstanou beze změny
+        assert!(matches!(fix_mojibake("Tunel\\tunel 2.xml"), std::borrow::Cow::Borrowed(_)));
+        assert_eq!(fix_mojibake("Žluťoučký kůň"), "Žluťoučký kůň");
+    }
+
+    #[test]
+    fn xsec_is_parsed() {
+        assert!(PARSEABLE.contains(&"xsec"));
+    }
 }
