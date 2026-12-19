@@ -459,6 +459,9 @@ pub struct ProductEntry {
     pub direct: bool,
     pub blueprints: BTreeSet<String>,
     pub missing: Vec<String>,
+    /// Objekty, které na disku jsou, ale chybí jim soubor, na který odkazují
+    /// (textura modelu nebo průřezu, geometrie): blueprint -> chybějící odkazy.
+    pub incomplete: BTreeMap<String, Vec<String>>,
     /// Celá složka.
     pub files: u64,
     pub bytes: u64,
@@ -542,9 +545,32 @@ struct ProdIndex {
     stems: HashMap<String, Vec<String>>,
 }
 
+/// Blueprint, ze kterého se k souboru došlo (komu chybí jeho závislosti).
+type Origin = (Key, String);
+
 enum Item {
     Bp(Key, String),
-    File(Key, String),
+    File(Key, String, Origin),
+}
+
+/// Je nedohledaný odkaz soubor, bez kterého objekt nebude ve hře v pořádku?
+/// Počítají se jen textury modelů a průřezů a geometrie z blueprintů. Pojmenované sady
+/// textur v blueprintech, prázdné sloty „[00]“ a popisky ovladačů nejsou soubory.
+fn required_dep(source: &str, raw: &str) -> bool {
+    let (_, src_ext) = split_ext(source);
+    let r = clean_ref(raw);
+    let leaf_raw = norm_path(raw);
+    let leaf_raw = leaf_raw.rsplit('\\').next().unwrap_or("");
+    let leaf = r.rsplit('\\').next().unwrap_or("");
+    let (_, ext) = split_ext(leaf);
+    match src_ext.to_lowercase().as_str() {
+        "geopcdx" | "xsec" => {
+            let named_tex = leaf_raw.starts_with('[') && !leaf.is_empty();
+            named_tex || matches!(ext, "ace" | "dds" | "tga" | "png" | "tgpcdx")
+        }
+        "bin" | "xml" => matches!(ext, "igs" | "geopcdx" | "xsec"),
+        _ => false,
+    }
 }
 
 struct Ctx<'a> {
@@ -681,6 +707,7 @@ impl<'a> Ctx<'a> {
             files: 0,
             bytes: 0,
             needed: BTreeMap::new(),
+            incomplete: BTreeMap::new(),
         };
         if e.known_dlc.is_some() {
             // DLC se vůbec neprochází ani nečte.
@@ -814,8 +841,22 @@ impl<'a> Ctx<'a> {
         if let Some(j) = join_norm("", &s) {
             cands.push((k.clone(), j));
         }
-        let comps: Vec<&str> = s.splitn(3, '\\').collect();
-        if comps.len() == 3 {
+        // Cesta od Assets: buď přímo „Poskytovatel\Produkt\…“, nebo relativní s „..“,
+        // která vede ze složky produktu ven do jiného produktu
+        // (např. „..\..\..\..\josef72\addon\scenery\…\[00]okno“).
+        let mut abs = vec![s.clone()];
+        if s.starts_with("..") {
+            let e = &self.products[k];
+            let here = format!("{}\\{}\\{}", e.provider, e.product, base_dir).to_lowercase();
+            if let Some(j) = join_norm(&here, &s) {
+                abs.insert(0, j);
+            }
+        }
+        for a in abs {
+            let comps: Vec<&str> = a.splitn(3, '\\').collect();
+            if comps.len() != 3 {
+                continue;
+            }
             let found = self
                 .index
                 .get(comps[0])
@@ -837,7 +878,7 @@ impl<'a> Ctx<'a> {
     }
 
     /// Zpracuje obsah souboru: odkazy na blueprinty + cesty k dalším souborům.
-    fn process(&mut self, k: &Key, base_dir: &str, data: &[u8], label: &str, report: bool) {
+    fn process(&mut self, k: &Key, base_dir: &str, data: &[u8], label: &str, report: bool, origin: &Origin) {
         let (prov, prod) = {
             let e = &self.products[k];
             (e.provider.clone(), e.product.clone())
@@ -859,14 +900,30 @@ impl<'a> Ctx<'a> {
             }
         }
         for p in paths {
-            for (k2, rel2) in self.resolve(k, base_dir, &p) {
+            let hits = self.resolve(k, base_dir, &p);
+            if hits.is_empty() && required_dep(label, &p) && !self.points_to_dlc(&p) {
+                let e = self.products.get_mut(&origin.0).unwrap();
+                let list = e.incomplete.entry(origin.1.clone()).or_default();
+                let p = clean_ref(&p);
+                if !list.contains(&p) {
+                    list.push(p);
+                }
+            }
+            for (k2, rel2) in hits {
                 self.mark_needed(&k2, &rel2);
                 let (_, ext) = split_ext(&rel2);
                 if PARSEABLE.contains(&ext) && self.parsed.insert((k2.clone(), rel2.clone())) {
-                    self.queue.push_back(Item::File(k2, rel2));
+                    self.queue.push_back(Item::File(k2, rel2, origin.clone()));
                 }
             }
         }
+    }
+
+    /// Vede odkaz „Poskytovatel\Produkt\…“ do DLC? (Ty se nepřenášejí, takže ani nehlásí.)
+    fn points_to_dlc(&self, raw: &str) -> bool {
+        let s = clean_ref(raw);
+        let c: Vec<&str> = s.splitn(3, '\\').collect();
+        c.len() == 3 && self.rules.matches(c[0], c[1]).is_some()
     }
 
     fn usable(&self, k: &Key) -> bool {
@@ -1179,9 +1236,10 @@ pub fn resolve_refs(
                     }
                     None => parent_of(&bp).to_string(),
                 };
-                ctx.process(&k, &base, &data, &bp, true);
+                let origin = (k.clone(), bp.clone());
+                ctx.process(&k, &base, &data, &bp, true, &origin);
             }
-            Item::File(k, rel) => {
+            Item::File(k, rel, origin) => {
                 if !ctx.usable(&k) {
                     continue;
                 }
@@ -1197,7 +1255,7 @@ pub fn resolve_refs(
                     continue;
                 }
                 let base = parent_of(&rel).to_string();
-                ctx.process(&k, &base, &data, &rel, false);
+                ctx.process(&k, &base, &data, &rel, false, &origin);
             }
         }
     }
@@ -1237,6 +1295,20 @@ mod tests {
         // běžné názvy zůstanou beze změny
         assert!(matches!(fix_mojibake("Tunel\\tunel 2.xml"), std::borrow::Cow::Borrowed(_)));
         assert_eq!(fix_mojibake("Žluťoučký kůň"), "Žluťoučký kůň");
+    }
+
+    #[test]
+    fn only_real_dependencies_count() {
+        // textury modelů a průřezů ano
+        assert!(required_dep("tunel\\tunel 2.xsec", "texturi\\[00]tunel_vechi"));
+        assert!(required_dep("stromy\\derevo.geopcdx", "95d5609c.dds"));
+        assert!(required_dep("x.geopcdx", "..\\..\\josef72\\addon\\texture\\[00]okno_1noc"));
+        // prázdný slot, pojmenovaná sada textur z blueprintu, popisek ovladače ne
+        assert!(!required_dep("x.xsec", "[00]"));
+        assert!(!required_dep("sasule\\x.bin", "Sasule\\Clutter\\Scenery\\Beton\\[00]beton1sl"));
+        assert!(!required_dep("loko.bin", "Brzdic DAKO BP ([/])"));
+        // geometrie z blueprintu ano
+        assert!(required_dep("obj.bin", "Juraj\\Tunely\\portal\\portal.igs"));
     }
 
     #[test]

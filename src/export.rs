@@ -160,6 +160,9 @@ pub fn readme(a: &Analysis, o: &ExportOptions, route_copied: bool, files: u64, b
         if !p.missing.is_empty() {
             notes.push(format!("{} objektů v ní chybí", p.missing.len()));
         }
+        if !p.incomplete.is_empty() {
+            notes.push(format!("{} objektům chybí textura nebo model", p.incomplete.len()));
+        }
         l(&format!(
             "  {}   ({} souborů, {}, použito objektů: {}){}",
             p.rel(),

@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod changelog;
 mod dlc;
 mod export;
 mod list;
@@ -82,6 +83,8 @@ struct App {
     last_export: Option<ExportResult>,
     update: Option<update::UpdateInfo>,
     update_checked: bool,
+    /// Otevřené okno „Co je nového“ (update log).
+    show_log: bool,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
 }
@@ -131,6 +134,7 @@ impl App {
             last_export: None,
             update: None,
             update_checked: false,
+            show_log: false,
             tx,
             rx,
         };
@@ -445,11 +449,18 @@ impl App {
     fn main_ui(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::top("banner").show(ctx, |ui| {
             ui.add_space(4.0);
-            ui.label(
-                RichText::new("⚠ Zkopírované objekty jen pro osobní potřebu – DLC se nikdy nekopíruje.")
-                    .color(Color32::from_rgb(220, 60, 40))
-                    .strong(),
-            );
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("⚠ Zkopírované objekty jen pro osobní potřebu – DLC se nikdy nekopíruje.")
+                        .color(Color32::from_rgb(220, 60, 40))
+                        .strong(),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("📜 Co je nového").on_hover_text("Update log – změny ve všech verzích").clicked() {
+                        self.show_log = !self.show_log;
+                    }
+                });
+            });
             if let Some(u) = self.update.clone() {
                 ui.horizontal(|ui| {
                     ui.label(
@@ -471,6 +482,8 @@ impl App {
             }
             ui.add_space(4.0);
         });
+
+        self.changelog_window(ctx);
 
         egui::TopBottomPanel::bottom("bottom").show(ctx, |ui| {
             ui.add_space(6.0);
@@ -522,6 +535,38 @@ impl App {
                 self.main_content(ctx, ui, panel_h);
             });
         });
+    }
+
+    /// Okno „Co je nového“: všechny verze, nejnovější nahoře, aktuální zvýrazněná.
+    fn changelog_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.show_log;
+        egui::Window::new("Co je nového – update log")
+            .open(&mut open)
+            .collapsible(false)
+            .default_size([560.0, 460.0])
+            .min_width(380.0)
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    let current = update::current();
+                    for r in changelog::RELEASES {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(format!("Verze {}", r.version)).strong().size(15.0));
+                            ui.label(RichText::new(r.date).weak());
+                            if r.version == current {
+                                ui.label(RichText::new("• tuto máte").color(Color32::from_rgb(60, 170, 80)));
+                            }
+                        });
+                        for c in r.changes {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label("•");
+                                ui.label(*c);
+                            });
+                        }
+                        ui.add_space(10.0);
+                    }
+                });
+            });
+        self.show_log = open;
     }
 
     fn main_content(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, panel_h: f32) {
@@ -853,8 +898,15 @@ impl App {
                                         trunc_label(ui, format!("pravidlo „{r}“"));
                                     } else if !p.direct {
                                         trunc_label(ui, "závislost jiného objektu");
-                                    } else if !p.missing.is_empty() {
-                                        trunc_label(ui, format!("chybí {} objektů", p.missing.len()));
+                                    } else if !p.missing.is_empty() || !p.incomplete.is_empty() {
+                                        let mut parts = Vec::new();
+                                        if !p.missing.is_empty() {
+                                            parts.push(format!("chybí {} objektů", p.missing.len()));
+                                        }
+                                        if !p.incomplete.is_empty() {
+                                            parts.push(format!("{} bez textur/modelu", p.incomplete.len()));
+                                        }
+                                        trunc_label(ui, parts.join(", "));
                                     }
                                 });
                             });
@@ -1075,7 +1127,8 @@ impl View {
             View::Copy => st == Status::Copy,
             View::Missing => {
                 st == Status::NotInstalled
-                    || (!p.missing.is_empty() && matches!(st, Status::Copy | Status::Excluded | Status::SuspectedDlc))
+                    || ((!p.missing.is_empty() || !p.incomplete.is_empty())
+                        && matches!(st, Status::Copy | Status::Excluded | Status::SuspectedDlc))
             }
             View::Dlc => matches!(st, Status::KnownDlc | Status::SuspectedDlc),
             View::Excluded => st == Status::Excluded,
@@ -1110,6 +1163,7 @@ fn trunc_label(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Re
 /// Rozbalený detail složky: které použité objekty v ní jsou a které chybí.
 fn product_detail(ui: &mut egui::Ui, p: &scan::ProductEntry, id: usize) {
     let red = Color32::from_rgb(220, 60, 40);
+    let orange = Color32::from_rgb(230, 150, 40);
     egui::Frame::group(ui.style()).inner_margin(8.0).show(ui, |ui| {
         let dlc = p.known_dlc.is_some();
         // když složka v Assets vůbec není, chybí všechno
@@ -1125,6 +1179,10 @@ fn product_detail(ui: &mut egui::Ui, p: &scan::ProductEntry, id: usize) {
                 if n_missing > 0 {
                     ui.colored_label(red, format!("Chybí: {n_missing}."));
                 }
+                if !all_missing && !p.incomplete.is_empty() {
+                    ui.colored_label(orange, format!("Bez textur nebo modelu: {}.", p.incomplete.len()))
+                        .on_hover_text("Objekt v Assets je, ale chybí mu soubor, na který odkazuje. Uloží se do seznamu chybějících, takže ho kamarád pošle celý.");
+                }
                 if !p.needed.is_empty() {
                     ui.label(format!("Souborů ke kopírování: {}.", p.needed.len()));
                 }
@@ -1135,21 +1193,40 @@ fn product_detail(ui: &mut egui::Ui, p: &scan::ProductEntry, id: usize) {
                 }
             }
         });
-        // chybějící nahoře
-        let mut items: Vec<(&str, bool)> =
-            p.blueprints.iter().map(|b| (b.as_str(), all_missing || missing.contains(b.as_str()))).collect();
-        items.sort_by_key(|(b, m)| (!*m, *b));
+        // chybějící nahoře, pak neúplné (0 = chybí, 1 = neúplný, 2 = v pořádku)
+        let mut items: Vec<(&str, u8)> = p
+            .blueprints
+            .iter()
+            .map(|b| {
+                let s = if all_missing || missing.contains(b.as_str()) {
+                    0
+                } else if p.incomplete.contains_key(b) {
+                    1
+                } else {
+                    2
+                };
+                (b.as_str(), s)
+            })
+            .collect();
+        items.sort_by_key(|(b, s)| (*s, *b));
         let row_h = ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y;
         egui::ScrollArea::vertical().id_salt(("detail", id)).max_height(220.0).auto_shrink([false, true]).show_rows(
             ui,
             row_h,
             items.len(),
             |ui, range| {
-                for (b, m) in &items[range] {
+                for (b, s) in &items[range] {
                     if dlc {
                         ui.label(format!("•  {b}"));
-                    } else if *m {
+                    } else if *s == 0 {
                         ui.colored_label(red, format!("✖  {b}   – v Assets není"));
+                    } else if *s == 1 {
+                        let refs = &p.incomplete[*b];
+                        let mut what = refs.iter().take(2).cloned().collect::<Vec<_>>().join(", ");
+                        if refs.len() > 2 {
+                            what.push_str(&format!(" a další {}", refs.len() - 2));
+                        }
+                        ui.colored_label(orange, format!("⚠  {b}   – chybí {what}"));
                     } else {
                         ui.label(RichText::new(format!("✔  {b}")).weak());
                     }

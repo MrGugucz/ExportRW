@@ -16,6 +16,9 @@ pub struct ListItem {
     /// Na PC 1 chybí celá složka (jinak jen některé objekty v ní).
     pub folder_missing: bool,
     pub blueprints: Vec<String>,
+    /// Z `blueprints` ty, které PC 1 má, ale chybí jim soubor (např. textura).
+    /// Do `blueprints` patří taky, takže je vyexportuje i starší verze programu.
+    pub incomplete: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -95,7 +98,17 @@ impl MissingList {
                 if whole {
                     s.push_str(&format!("Assets\\{}\\{} ({n} {})\n", it.provider, it.product, objekt_tvar(n)));
                 } else {
-                    s.push_str(&format!("Assets\\{}\\{} – chybí {n}\n", it.provider, it.product));
+                    let inc = it.incomplete.len();
+                    if inc > 0 {
+                        s.push_str(&format!(
+                            "Assets\\{}\\{} – chybí {n} (z toho {inc} {} bez textur nebo modelu)\n",
+                            it.provider,
+                            it.product,
+                            objekt_tvar(inc)
+                        ));
+                    } else {
+                        s.push_str(&format!("Assets\\{}\\{} – chybí {n}\n", it.provider, it.product));
+                    }
                 }
                 if !whole {
                     for b in it.blueprints.iter().take(per_folder) {
@@ -126,7 +139,7 @@ impl MissingList {
             .iter()
             .map(|p| match p.status() {
                 Status::NotInstalled => p.blueprints.len(),
-                Status::Copy | Status::Excluded | Status::SuspectedDlc => p.missing.len(),
+                Status::Copy | Status::Excluded | Status::SuspectedDlc => p.missing.len() + p.incomplete.len(),
                 Status::KnownDlc | Status::Unused => 0,
             })
             .sum()
@@ -137,10 +150,13 @@ impl MissingList {
     pub fn from_analysis(a: &Analysis) -> MissingList {
         let mut items = Vec::new();
         for p in &a.products {
-            let bps: Vec<String> = match p.status() {
-                Status::NotInstalled => p.blueprints.iter().cloned().collect(),
-                Status::Copy | Status::Excluded | Status::SuspectedDlc => p.missing.clone(),
-                Status::KnownDlc | Status::Unused => Vec::new(),
+            let (bps, incomplete): (Vec<String>, Vec<String>) = match p.status() {
+                Status::NotInstalled => (p.blueprints.iter().cloned().collect(), Vec::new()),
+                Status::Copy | Status::Excluded | Status::SuspectedDlc => {
+                    let inc: Vec<String> = p.incomplete.keys().filter(|b| !p.missing.contains(b)).cloned().collect();
+                    (p.missing.iter().chain(&inc).cloned().collect(), inc)
+                }
+                Status::KnownDlc | Status::Unused => (Vec::new(), Vec::new()),
             };
             if bps.is_empty() {
                 continue;
@@ -150,6 +166,7 @@ impl MissingList {
                 product: p.product.clone(),
                 folder_missing: !p.installed(),
                 blueprints: bps,
+                incomplete,
             });
         }
         items.sort_by_key(|i| (i.provider.to_lowercase(), i.product.to_lowercase()));
@@ -178,6 +195,7 @@ impl MissingList {
                     "product": i.product,
                     "folder_missing": i.folder_missing,
                     "blueprints": i.blueprints,
+                    "incomplete": i.incomplete,
                 })
             })
             .collect();
@@ -222,6 +240,10 @@ impl MissingList {
                 provider,
                 product,
                 folder_missing: it["folder_missing"].as_bool().unwrap_or(false),
+                incomplete: it["incomplete"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(|b| b.as_str()).filter(|b| blueprints.iter().any(|x| x == b)).map(str::to_string).collect())
+                    .unwrap_or_default(),
                 blueprints,
             });
         }
@@ -260,6 +282,11 @@ impl MissingList {
                 match map.get_mut(&k) {
                     Some(e) => {
                         e.folder_missing |= it.folder_missing;
+                        for b in it.incomplete {
+                            if !e.incomplete.iter().any(|x| x.eq_ignore_ascii_case(&b)) {
+                                e.incomplete.push(b);
+                            }
+                        }
                         for b in it.blueprints {
                             if !e.blueprints.iter().any(|x| x.eq_ignore_ascii_case(&b)) {
                                 e.blueprints.push(b);
@@ -350,6 +377,7 @@ mod tests {
                 product: format!("Slozka_{f}"),
                 folder_missing: f % 3 == 0,
                 blueprints: (0..per).map(|b| format!("scenery\\objekt_{b}.xml")).collect(),
+                incomplete: Vec::new(),
             })
             .collect();
         MissingList {
