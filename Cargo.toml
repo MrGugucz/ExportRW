@@ -4,7 +4,7 @@ members = [".", "installer"]
 [workspace.package]
 version = "1.3.3"
 license = "GPL-3.0-only"
-repository = "https://github.com/MrGugucz/ts-objekty-export"
+repository = "https://github.com/MrGugucz/ExportRW"
 
 [package]
 name = "ts-objekty-export"
