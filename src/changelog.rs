@@ -8,6 +8,19 @@ pub struct Release {
 
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "1.4.1",
+        date: "19. 12. 2026",
+        changes: &[
+            "Našeptávač v Nastavení: do polí pro DLC a vynechání stačí napsat začátek názvu (např. „kal“), \
+             návrh se vybere šipkami a Tabem nebo kliknutím.",
+            "Zaškrtnutí složky u vynechaného tvůrce teď udělá jen výjimku u toho tvůrce, nezapisuje se \
+             do potvrzeného freewaru.",
+            "Nové tlačítko „📂 Všechny složky v Assets“: ukáže všechny objekty na PC bez ohledu na trať, \
+             takže vynechání a výjimky jde nastavit dopředu.",
+            "Nová ikona programu i instalátoru.",
+        ],
+    },
+    Release {
         version: "1.4.0",
         date: "19. 12. 2026",
         changes: &[
