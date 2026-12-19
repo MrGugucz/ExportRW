@@ -498,7 +498,9 @@ impl ProductEntry {
     }
     /// Počet a velikost souborů, které se zkopírují v daném režimu.
     pub fn export_size(&self, only_needed: bool) -> (u64, u64) {
-        if !only_needed {
+        // v přehledu všech složek není trať, podle které by se vybíraly potřebné soubory –
+        // ukazuje se celá složka
+        if !only_needed || self.listed {
             return (self.files, self.bytes);
         }
         let mut f = self.needed.len() as u64;
