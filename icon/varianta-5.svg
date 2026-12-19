@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>ExportRW – varianta 5 černobílá: Otevřený balík ERW, z něhož vyjíždí kolej jako šipka</title>
+  <defs>
+    <clipPath id="radek"><rect x="-12" y="0" width="230" height="80"/></clipPath>
+  </defs>
+  <!-- otevřené chlopně -->
+  <path d="M34 128 L90 128 L62 98 L8 98 Z" fill="#FFFFFF" stroke="#1F1F1F" stroke-width="12" stroke-linejoin="round"/>
+  <path d="M222 128 L166 128 L194 98 L248 98 Z" fill="#FFFFFF" stroke="#1F1F1F" stroke-width="12" stroke-linejoin="round"/>
+  <!-- šipka ven: dřík je kolej -->
+  <path d="M100 150 V84 H70 L128 14 L186 84 H156 V150 Z" fill="#FFFFFF" stroke="#1F1F1F" stroke-width="12" stroke-linejoin="round"/>
+  <path d="M116 84 V128 M140 84 V128" stroke="#1F1F1F" stroke-width="9"/>
+  <path d="M100 99 H156 M100 115 H156" stroke="#1F1F1F" stroke-width="8"/>
+  <!-- tělo krabice (zakrývá spodek šipky, šipka tak vyjíždí zevnitř) -->
+  <rect x="26" y="128" width="204" height="108" rx="12" fill="#D4D4D4" stroke="#1F1F1F" stroke-width="12" stroke-linejoin="round"/>
+  <!-- nápis ERW -->
+  <g transform="translate(63 156) scale(0.66)" fill="#1F1F1F">
+    <g clip-path="url(#radek)">
+      <rect x="0" y="0" width="20" height="80"/>
+      <rect x="0" y="0" width="42" height="20"/>
+      <rect x="0" y="30" width="36" height="20"/>
+      <rect x="0" y="60" width="42" height="20"/>
+      <rect x="54" y="0" width="20" height="80"/>
+      <path d="M64 10 H84 A15 15 0 0 1 84 40 H64 M82 40 L103 86" fill="none" stroke="#1F1F1F" stroke-width="20"/>
+      <path d="M126 -6 L141 86 L156 28 L171 86 L186 -6" fill="none" stroke="#1F1F1F" stroke-width="20" stroke-linejoin="miter" stroke-miterlimit="10"/>
+    </g>
+  </g>
+</svg>

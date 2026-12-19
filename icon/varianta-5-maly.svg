@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" shape-rendering="crispEdges">
+  <title>ExportRW – varianta 5 černobílá, ručně laděná pro 16×16 px (bez chlopní, větší šipka)</title>
+  <!-- šipka: tmavý obrys, bílá výplň -->
+  <path fill="#1F1F1F" d="M7 0 H9 V1 H10 V2 H11 V3 H12 V4 H13 V6 H10 V7 H6 V6 H3 V4 H4 V3 H5 V2 H6 V1 H7 Z"/>
+  <path fill="#FFFFFF" d="M7 1 H9 V2 H10 V3 H11 V4 H12 V5 H9 V7 H7 V5 H4 V4 H5 V3 H6 V2 H7 Z"/>
+  <!-- horní hrana krabice -->
+  <rect x="0" y="7" width="16" height="1" fill="#1F1F1F"/>
+  <!-- tělo krabice + spodní hrana -->
+  <rect x="0" y="8" width="16" height="7" fill="#BDBDBD"/>
+  <rect x="1" y="15" width="14" height="1" fill="#1F1F1F"/>
+  <!-- ERW pixelovým písmem -->
+  <g fill="#1F1F1F" transform="translate(0 3)">
+    <rect x="1" y="6" width="3" height="1"/>
+    <rect x="1" y="7" width="1" height="3"/>
+    <rect x="2" y="8" width="1" height="1"/>
+    <rect x="1" y="10" width="3" height="1"/>
+    <rect x="5" y="6" width="2" height="1"/>
+    <rect x="5" y="7" width="1" height="4"/>
+    <rect x="7" y="7" width="1" height="1"/>
+    <rect x="6" y="8" width="1" height="1"/>
+    <rect x="7" y="9" width="1" height="2"/>
+    <rect x="9" y="6" width="1" height="4"/>
+    <rect x="13" y="6" width="1" height="4"/>
+    <rect x="11" y="8" width="1" height="2"/>
+    <rect x="10" y="10" width="1" height="1"/>
+    <rect x="12" y="10" width="1" height="1"/>
+  </g>
+</svg>

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>ExportRW – varianta 3: Balík s kolejí místo pásky</title>
+  <!-- tělo krabice -->
+  <rect x="34" y="96" width="188" height="140" rx="14" fill="#E8901C" stroke="#3D2610" stroke-width="12" stroke-linejoin="round"/>
+  <!-- víko -->
+  <rect x="18" y="50" width="220" height="54" rx="12" fill="#F7B64A" stroke="#3D2610" stroke-width="12" stroke-linejoin="round"/>
+  <!-- kolej jako páska / zip -->
+  <path d="M92 74 H164 M92 130 H164 M92 164 H164 M92 198 H164" stroke="#3D2610" stroke-width="12" stroke-linecap="round"/>
+  <path d="M108 50 V236 M148 50 V236" stroke="#3D2610" stroke-width="13"/>
+</svg>

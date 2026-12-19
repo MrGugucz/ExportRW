@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<title>ExportRW – návrhy ikony</title>
+<style>
+  :root { --light: #f3f3f3; --dark: #202020; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 32px 40px 48px;
+    font: 15px/1.5 "Segoe UI", system-ui, sans-serif;
+    color: #1b1b1b; background: #e6e6e6;
+  }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  p.lead { margin: 0 0 28px; color: #555; max-width: 820px; }
+  .variant {
+    background: #fff; border-radius: 14px; padding: 20px 24px 24px;
+    margin-bottom: 24px; box-shadow: 0 1px 3px rgba(0,0,0,.08);
+  }
+  .variant h2 { font-size: 17px; margin: 0 0 2px; }
+  .variant h2 .tag {
+    font-size: 12px; font-weight: 600; background: #17785A; color: #fff;
+    padding: 2px 8px; border-radius: 99px; margin-left: 8px; vertical-align: 2px;
+  }
+  .variant p { margin: 0 0 16px; color: #555; max-width: 820px; }
+  .rows { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .bg { border-radius: 10px; padding: 18px; display: flex; align-items: flex-end; gap: 28px; flex-wrap: wrap; }
+  .bg.light { background: var(--light); }
+  .bg.dark { background: var(--dark); color: #ddd; }
+  figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  figcaption { font-size: 12px; opacity: .7; }
+  .zoom canvas { image-rendering: pixelated; width: 64px; height: 64px; }
+  .taskbar {
+    margin-top: 16px; display: flex; gap: 16px; flex-wrap: wrap;
+  }
+  .tb {
+    display: flex; align-items: center; gap: 10px; padding: 6px 12px;
+    border-radius: 8px; font-size: 13px;
+  }
+  .tb.light { background: #eeeeee; border: 1px solid #d0d0d0; }
+  .tb.dark { background: #1c1c1c; color: #eee; }
+  .tb .slot { width: 40px; height: 40px; border-radius: 6px; display: grid; place-items: center; }
+  .tb.light .slot { background: #ffffff; }
+  .tb.dark .slot { background: #2d2d2d; }
+  @media (max-width: 1100px) { .rows { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<h1>ExportRW – návrhy ikony</h1>
+<p class="lead">Varianty vedle sebe ve velikostech 256, 64, 32 a 16 px na světlém i tmavém podkladu.
+„16 px zvětšeno“ ukazuje skutečné pixely, jak je uvidíte na hlavním panelu, jen čtyřikrát větší.
+Varianty 2 a 4 mají pro 16 px ručně kreslenou verzi na pixelovou mřížku (<code>*-maly.svg</code>), která je ostřejší.</p>
+
+<div id="variants"></div>
+
+<script>
+// Kopie SVG souborů, aby náhled fungoval i bez přístupu k sousedním souborům.
+// Obnoví ji: python sestav_ico.py <složka icon> <výstup> [varianta]
+// <svg-data>
+const SVG = {
+ "varianta-1.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\" width=\"256\" height=\"256\">\n  <title>ExportRW – varianta 1: Vagón se šipkou</title>\n  <!-- podklad -->\n  <rect x=\"8\" y=\"8\" width=\"240\" height=\"240\" rx=\"52\" fill=\"#2563A8\"/>\n  <!-- kola -->\n  <circle cx=\"68\" cy=\"192\" r=\"17\" fill=\"#F5A623\" stroke=\"#2563A8\" stroke-width=\"8\"/>\n  <circle cx=\"146\" cy=\"192\" r=\"17\" fill=\"#F5A623\" stroke=\"#2563A8\" stroke-width=\"8\"/>\n  <!-- skříň vagónu -->\n  <rect x=\"30\" y=\"120\" width=\"154\" height=\"66\" rx=\"12\" fill=\"#F5A623\"/>\n  <!-- prkna -->\n  <path d=\"M68 134 V172 M107 134 V172 M146 134 V172\" stroke=\"#2563A8\" stroke-width=\"9\" stroke-linecap=\"round\"/>\n  <!-- kolejnice -->\n  <rect x=\"24\" y=\"208\" width=\"208\" height=\"18\" rx=\"9\" fill=\"#FFFFFF\"/>\n  <!-- šipka ven -->\n  <path transform=\"translate(174 70) rotate(-45)\"\n        d=\"M-46 -14 H0 V-38 L56 0 L0 38 V14 H-46 Z\"\n        fill=\"#FFFFFF\" stroke=\"#FFFFFF\" stroke-width=\"6\" stroke-linejoin=\"round\"/>\n</svg>\n",
+ "varianta-2-maly.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" width=\"16\" height=\"16\">\n  <title>ExportRW – varianta 2, ručně laděná pro 16×16 px</title>\n  <!-- kreslené na pixelovou mřížku, aby byla kolej v 16 px ostrá -->\n  <rect x=\"0.5\" y=\"0.5\" width=\"15\" height=\"15\" rx=\"3.5\" fill=\"#17785A\"/>\n  <path d=\"M8 1 L14 7 H2 Z\" fill=\"#F5A623\"/>\n  <rect x=\"4\" y=\"9\" width=\"8\" height=\"1\" fill=\"#FFFFFF\"/>\n  <rect x=\"3\" y=\"12\" width=\"10\" height=\"1\" fill=\"#FFFFFF\"/>\n  <rect x=\"5\" y=\"8\" width=\"1\" height=\"7\" fill=\"#FFFFFF\"/>\n  <rect x=\"10\" y=\"8\" width=\"1\" height=\"7\" fill=\"#FFFFFF\"/>\n</svg>\n",
+ "varianta-2.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\" width=\"256\" height=\"256\">\n  <title>ExportRW – varianta 2: Trať, která se mění v šipku</title>\n  <!-- podklad -->\n  <rect x=\"8\" y=\"8\" width=\"240\" height=\"240\" rx=\"52\" fill=\"#17785A\"/>\n  <!-- pražce (perspektiva) -->\n  <rect x=\"50\" y=\"202\" width=\"156\" height=\"18\" rx=\"5\" fill=\"#FFFFFF\"/>\n  <rect x=\"64\" y=\"164\" width=\"128\" height=\"16\" rx=\"5\" fill=\"#FFFFFF\"/>\n  <rect x=\"78\" y=\"130\" width=\"100\" height=\"14\" rx=\"5\" fill=\"#FFFFFF\"/>\n  <!-- kolejnice -->\n  <path d=\"M74 228 L102 118 M182 228 L154 118\" stroke=\"#FFFFFF\" stroke-width=\"18\" stroke-linecap=\"round\"/>\n  <!-- hrot šipky -->\n  <path d=\"M128 20 L212 104 H44 Z\" fill=\"#F5A623\" stroke=\"#F5A623\" stroke-width=\"10\" stroke-linejoin=\"round\"/>\n</svg>\n",
+ "varianta-3.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\" width=\"256\" height=\"256\">\n  <title>ExportRW – varianta 3: Balík s kolejí místo pásky</title>\n  <!-- tělo krabice -->\n  <rect x=\"34\" y=\"96\" width=\"188\" height=\"140\" rx=\"14\" fill=\"#E8901C\" stroke=\"#3D2610\" stroke-width=\"12\" stroke-linejoin=\"round\"/>\n  <!-- víko -->\n  <rect x=\"18\" y=\"50\" width=\"220\" height=\"54\" rx=\"12\" fill=\"#F7B64A\" stroke=\"#3D2610\" stroke-width=\"12\" stroke-linejoin=\"round\"/>\n  <!-- kolej jako páska / zip -->\n  <path d=\"M92 74 H164 M92 130 H164 M92 164 H164 M92 198 H164\" stroke=\"#3D2610\" stroke-width=\"12\" stroke-linecap=\"round\"/>\n  <path d=\"M108 50 V236 M148 50 V236\" stroke=\"#3D2610\" stroke-width=\"13\"/>\n</svg>\n",
+ "varianta-4-maly.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" shape-rendering=\"crispEdges\">\n  <title>ExportRW – varianta 4, ručně laděná pro 16×16 px</title>\n  <!-- víko s kolejí -->\n  <path d=\"M1 0 H15 V1 H16 V4 H0 V1 H1 Z\" fill=\"#F7B64A\"/>\n  <rect x=\"6\" y=\"0\" width=\"1\" height=\"4\" fill=\"#3D2610\"/>\n  <rect x=\"9\" y=\"0\" width=\"1\" height=\"4\" fill=\"#3D2610\"/>\n  <rect x=\"5\" y=\"1\" width=\"6\" height=\"1\" fill=\"#3D2610\"/>\n  <!-- spára mezi víkem a krabicí -->\n  <rect x=\"0\" y=\"4\" width=\"16\" height=\"1\" fill=\"#3D2610\"/>\n  <!-- tělo krabice + spodní hrana -->\n  <rect x=\"0\" y=\"5\" width=\"16\" height=\"10\" fill=\"#E8901C\"/>\n  <path d=\"M1 15 H15 V16 H1 Z\" fill=\"#3D2610\"/>  <g fill=\"#3D2610\">\n    <!-- E -->\n    <rect x=\"1\" y=\"7\" width=\"3\" height=\"1\"/>\n    <rect x=\"1\" y=\"8\" width=\"1\" height=\"3\"/>\n    <rect x=\"2\" y=\"9\" width=\"1\" height=\"1\"/>\n    <rect x=\"1\" y=\"11\" width=\"3\" height=\"1\"/>\n    <!-- R -->\n    <rect x=\"5\" y=\"7\" width=\"2\" height=\"1\"/>\n    <rect x=\"5\" y=\"8\" width=\"1\" height=\"4\"/>\n    <rect x=\"7\" y=\"8\" width=\"1\" height=\"1\"/>\n    <rect x=\"6\" y=\"9\" width=\"1\" height=\"1\"/>\n    <rect x=\"7\" y=\"10\" width=\"1\" height=\"2\"/>\n    <!-- W -->\n    <rect x=\"9\" y=\"7\" width=\"1\" height=\"4\"/>\n    <rect x=\"13\" y=\"7\" width=\"1\" height=\"4\"/>\n    <rect x=\"11\" y=\"9\" width=\"1\" height=\"2\"/>\n    <rect x=\"10\" y=\"11\" width=\"1\" height=\"1\"/>\n    <rect x=\"12\" y=\"11\" width=\"1\" height=\"1\"/>\n  </g>\n</svg>\n",
+ "varianta-4-mono-maly.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" shape-rendering=\"crispEdges\">\n  <title>ExportRW – varianta 4 černobílá, ručně laděná pro 16×16 px</title>\n  <!-- víko: bílé s tmavým rámem a kolejí -->\n  <path d=\"M1 0 H15 V1 H16 V5 H0 V1 H1 Z\" fill=\"#1F1F1F\"/>\n  <rect x=\"1\" y=\"1\" width=\"14\" height=\"3\" fill=\"#FFFFFF\"/>\n  <rect x=\"6\" y=\"1\" width=\"1\" height=\"3\" fill=\"#1F1F1F\"/>\n  <rect x=\"9\" y=\"1\" width=\"1\" height=\"3\" fill=\"#1F1F1F\"/>\n  <rect x=\"5\" y=\"2\" width=\"6\" height=\"1\" fill=\"#1F1F1F\"/>\n  <!-- tělo krabice + spodní hrana -->\n  <rect x=\"0\" y=\"5\" width=\"16\" height=\"10\" fill=\"#BDBDBD\"/>\n  <rect x=\"1\" y=\"15\" width=\"14\" height=\"1\" fill=\"#1F1F1F\"/>\n  <!-- ERW pixelovým písmem -->\n  <g fill=\"#1F1F1F\" transform=\"translate(0 1)\">\n    <rect x=\"1\" y=\"6\" width=\"3\" height=\"1\"/>\n    <rect x=\"1\" y=\"7\" width=\"1\" height=\"3\"/>\n    <rect x=\"2\" y=\"8\" width=\"1\" height=\"1\"/>\n    <rect x=\"1\" y=\"10\" width=\"3\" height=\"1\"/>\n    <rect x=\"5\" y=\"6\" width=\"2\" height=\"1\"/>\n    <rect x=\"5\" y=\"7\" width=\"1\" height=\"4\"/>\n    <rect x=\"7\" y=\"7\" width=\"1\" height=\"1\"/>\n    <rect x=\"6\" y=\"8\" width=\"1\" height=\"1\"/>\n    <rect x=\"7\" y=\"9\" width=\"1\" height=\"2\"/>\n    <rect x=\"9\" y=\"6\" width=\"1\" height=\"4\"/>\n    <rect x=\"13\" y=\"6\" width=\"1\" height=\"4\"/>\n    <rect x=\"11\" y=\"8\" width=\"1\" height=\"2\"/>\n    <rect x=\"10\" y=\"10\" width=\"1\" height=\"1\"/>\n    <rect x=\"12\" y=\"10\" width=\"1\" height=\"1\"/>\n  </g>\n</svg>\n",
+ "varianta-4-mono.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\" width=\"256\" height=\"256\">\n  <title>ExportRW – varianta 4 černobílá: Balík ERW</title>\n  <defs>\n    <clipPath id=\"radek\"><rect x=\"-12\" y=\"0\" width=\"230\" height=\"80\"/></clipPath>\n  </defs>\n  <!-- tělo krabice -->\n  <rect x=\"22\" y=\"92\" width=\"212\" height=\"144\" rx=\"14\" fill=\"#D4D4D4\" stroke=\"#1F1F1F\" stroke-width=\"12\" stroke-linejoin=\"round\"/>\n  <!-- víko -->\n  <rect x=\"10\" y=\"38\" width=\"236\" height=\"62\" rx=\"13\" fill=\"#FFFFFF\" stroke=\"#1F1F1F\" stroke-width=\"12\" stroke-linejoin=\"round\"/>\n  <!-- kolej jako páska přes víko -->\n  <path d=\"M96 58 H160 M96 82 H160\" stroke=\"#1F1F1F\" stroke-width=\"10\" stroke-linecap=\"round\"/>\n  <path d=\"M110 38 V100 M146 38 V100\" stroke=\"#1F1F1F\" stroke-width=\"12\"/>\n  <!-- nápis ERW jako šablona na krabici -->\n  <g transform=\"translate(42 128) scale(0.86)\" fill=\"#1F1F1F\">\n    <g clip-path=\"url(#radek)\">\n      <!-- E -->\n      <rect x=\"0\" y=\"0\" width=\"20\" height=\"80\"/>\n      <rect x=\"0\" y=\"0\" width=\"42\" height=\"20\"/>\n      <rect x=\"0\" y=\"30\" width=\"36\" height=\"20\"/>\n      <rect x=\"0\" y=\"60\" width=\"42\" height=\"20\"/>\n      <!-- R -->\n      <rect x=\"54\" y=\"0\" width=\"20\" height=\"80\"/>\n      <path d=\"M64 10 H84 A15 15 0 0 1 84 40 H64 M82 40 L103 86\" fill=\"none\" stroke=\"#1F1F1F\" stroke-width=\"20\"/>\n      <!-- W -->\n      <path d=\"M126 -6 L141 86 L156 28 L171 86 L186 -6\" fill=\"none\" stroke=\"#1F1F1F\" stroke-width=\"20\" stroke-linejoin=\"miter\" stroke-miterlimit=\"10\"/>\n    </g>\n  </g>\n</svg>\n",
+ "varianta-4.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\" width=\"256\" height=\"256\">\n  <title>ExportRW – varianta 4: Balík ERW</title>\n  <defs>\n    <clipPath id=\"radek\"><rect x=\"-12\" y=\"0\" width=\"230\" height=\"80\"/></clipPath>\n  </defs>\n  <!-- tělo krabice -->\n  <rect x=\"22\" y=\"92\" width=\"212\" height=\"144\" rx=\"14\" fill=\"#E8901C\" stroke=\"#3D2610\" stroke-width=\"12\" stroke-linejoin=\"round\"/>\n  <!-- víko -->\n  <rect x=\"10\" y=\"38\" width=\"236\" height=\"62\" rx=\"13\" fill=\"#F7B64A\" stroke=\"#3D2610\" stroke-width=\"12\" stroke-linejoin=\"round\"/>\n  <!-- kolej jako páska přes víko -->\n  <path d=\"M96 58 H160 M96 82 H160\" stroke=\"#3D2610\" stroke-width=\"10\" stroke-linecap=\"round\"/>\n  <path d=\"M110 38 V100 M146 38 V100\" stroke=\"#3D2610\" stroke-width=\"12\"/>\n  <!-- nápis ERW jako šablona na krabici -->\n  <g transform=\"translate(42 128) scale(0.86)\" fill=\"#3D2610\">\n    <g clip-path=\"url(#radek)\">\n      <!-- E -->\n      <rect x=\"0\" y=\"0\" width=\"20\" height=\"80\"/>\n      <rect x=\"0\" y=\"0\" width=\"42\" height=\"20\"/>\n      <rect x=\"0\" y=\"30\" width=\"36\" height=\"20\"/>\n      <rect x=\"0\" y=\"60\" width=\"42\" height=\"20\"/>\n      <!-- R -->\n      <rect x=\"54\" y=\"0\" width=\"20\" height=\"80\"/>\n      <path d=\"M64 10 H84 A15 15 0 0 1 84 40 H64 M82 40 L103 86\" fill=\"none\" stroke=\"#3D2610\" stroke-width=\"20\"/>\n      <!-- W -->\n      <path d=\"M126 -6 L141 86 L156 28 L171 86 L186 -6\" fill=\"none\" stroke=\"#3D2610\" stroke-width=\"20\" stroke-linejoin=\"miter\" stroke-miterlimit=\"10\"/>\n    </g>\n  </g>\n</svg>\n",
+ "varianta-5-maly.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" shape-rendering=\"crispEdges\">\n  <title>ExportRW – varianta 5 černobílá, ručně laděná pro 16×16 px (bez chlopní, větší šipka)</title>\n  <!-- šipka: tmavý obrys, bílá výplň -->\n  <path fill=\"#1F1F1F\" d=\"M7 0 H9 V1 H10 V2 H11 V3 H12 V4 H13 V6 H10 V7 H6 V6 H3 V4 H4 V3 H5 V2 H6 V1 H7 Z\"/>\n  <path fill=\"#FFFFFF\" d=\"M7 1 H9 V2 H10 V3 H11 V4 H12 V5 H9 V7 H7 V5 H4 V4 H5 V3 H6 V2 H7 Z\"/>\n  <!-- horní hrana krabice -->\n  <rect x=\"0\" y=\"7\" width=\"16\" height=\"1\" fill=\"#1F1F1F\"/>\n  <!-- tělo krabice + spodní hrana -->\n  <rect x=\"0\" y=\"8\" width=\"16\" height=\"7\" fill=\"#BDBDBD\"/>\n  <rect x=\"1\" y=\"15\" width=\"14\" height=\"1\" fill=\"#1F1F1F\"/>\n  <!-- ERW pixelovým písmem -->\n  <g fill=\"#1F1F1F\" transform=\"translate(0 3)\">\n    <rect x=\"1\" y=\"6\" width=\"3\" height=\"1\"/>\n    <rect x=\"1\" y=\"7\" width=\"1\" height=\"3\"/>\n    <rect x=\"2\" y=\"8\" width=\"1\" height=\"1\"/>\n    <rect x=\"1\" y=\"10\" width=\"3\" height=\"1\"/>\n    <rect x=\"5\" y=\"6\" width=\"2\" height=\"1\"/>\n    <rect x=\"5\" y=\"7\" width=\"1\" height=\"4\"/>\n    <rect x=\"7\" y=\"7\" width=\"1\" height=\"1\"/>\n    <rect x=\"6\" y=\"8\" width=\"1\" height=\"1\"/>\n    <rect x=\"7\" y=\"9\" width=\"1\" height=\"2\"/>\n    <rect x=\"9\" y=\"6\" width=\"1\" height=\"4\"/>\n    <rect x=\"13\" y=\"6\" width=\"1\" height=\"4\"/>\n    <rect x=\"11\" y=\"8\" width=\"1\" height=\"2\"/>\n    <rect x=\"10\" y=\"10\" width=\"1\" height=\"1\"/>\n    <rect x=\"12\" y=\"10\" width=\"1\" height=\"1\"/>\n  </g>\n</svg>\n",
+ "varianta-5.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\" width=\"256\" height=\"256\">\n  <title>ExportRW – varianta 5 černobílá: Otevřený balík ERW, z něhož vyjíždí kolej jako šipka</title>\n  <defs>\n    <clipPath id=\"radek\"><rect x=\"-12\" y=\"0\" width=\"230\" height=\"80\"/></clipPath>\n  </defs>\n  <!-- otevřené chlopně -->\n  <path d=\"M34 128 L90 128 L62 98 L8 98 Z\" fill=\"#FFFFFF\" stroke=\"#1F1F1F\" stroke-width=\"12\" stroke-linejoin=\"round\"/>\n  <path d=\"M222 128 L166 128 L194 98 L248 98 Z\" fill=\"#FFFFFF\" stroke=\"#1F1F1F\" stroke-width=\"12\" stroke-linejoin=\"round\"/>\n  <!-- šipka ven: dřík je kolej -->\n  <path d=\"M100 150 V84 H70 L128 14 L186 84 H156 V150 Z\" fill=\"#FFFFFF\" stroke=\"#1F1F1F\" stroke-width=\"12\" stroke-linejoin=\"round\"/>\n  <path d=\"M116 84 V128 M140 84 V128\" stroke=\"#1F1F1F\" stroke-width=\"9\"/>\n  <path d=\"M100 99 H156 M100 115 H156\" stroke=\"#1F1F1F\" stroke-width=\"8\"/>\n  <!-- tělo krabice (zakrývá spodek šipky, šipka tak vyjíždí zevnitř) -->\n  <rect x=\"26\" y=\"128\" width=\"204\" height=\"108\" rx=\"12\" fill=\"#D4D4D4\" stroke=\"#1F1F1F\" stroke-width=\"12\" stroke-linejoin=\"round\"/>\n  <!-- nápis ERW -->\n  <g transform=\"translate(63 156) scale(0.66)\" fill=\"#1F1F1F\">\n    <g clip-path=\"url(#radek)\">\n      <rect x=\"0\" y=\"0\" width=\"20\" height=\"80\"/>\n      <rect x=\"0\" y=\"0\" width=\"42\" height=\"20\"/>\n      <rect x=\"0\" y=\"30\" width=\"36\" height=\"20\"/>\n      <rect x=\"0\" y=\"60\" width=\"42\" height=\"20\"/>\n      <rect x=\"54\" y=\"0\" width=\"20\" height=\"80\"/>\n      <path d=\"M64 10 H84 A15 15 0 0 1 84 40 H64 M82 40 L103 86\" fill=\"none\" stroke=\"#1F1F1F\" stroke-width=\"20\"/>\n      <path d=\"M126 -6 L141 86 L156 28 L171 86 L186 -6\" fill=\"none\" stroke=\"#1F1F1F\" stroke-width=\"20\" stroke-linejoin=\"miter\" stroke-miterlimit=\"10\"/>\n    </g>\n  </g>\n</svg>\n"
+};
+// </svg-data>
+const src = f => SVG[f] ? "data:image/svg+xml;charset=utf-8," + encodeURIComponent(SVG[f]) : f;
+
+const variants = [
+  {
+    file: "varianta-1.svg",
+    name: "Varianta 1 – Vagón se šipkou",
+    desc: "Oranžový nákladní vagón na kolejnici, nad ním bílá šipka ven z vagónu. Nejvíc „vyprávějící“ motiv: náklad z trati odjíždí ven. V 16 px už splývají kola a prkna, ale vagón i šipka zůstanou poznat."
+  },
+  {
+    file: "varianta-2.svg",
+    small: "varianta-2-maly.svg",
+    name: "Varianta 2 – Trať, která se mění v šipku",
+    desc: "Kolej v perspektivě (kolejnice a pražce) vede nahoru do oranžového hrotu šipky: trať se exportuje ven. Nejjednodušší a nejvýraznější tvar, v 16 px zůstává čitelný nejlépe."
+  },
+  {
+    file: "varianta-3.svg",
+    name: "Varianta 3 – Balík s kolejí místo pásky",
+    desc: "Krabice s víkem, přes kterou místo lepicí pásky (nebo zipu) vede kolej. Odkazuje na balení do složky a ZIPu. Nemá podklad, takže působí jako samostatný předmět. Chybí jí ale šipka, tedy samotný „export“."
+  },
+  {
+    file: "varianta-4.svg",
+    small: "varianta-4-maly.svg",
+    name: "Varianta 4 – Balík ERW",
+    tag: "exportrw-varianta-4.ico",
+    desc: "Krabice z varianty 3, kolej zůstává jako páska přes víko a na boku je šablonou nastříkaná zkratka ERW (ExportRW). Pro 16 px má ručně kreslenou verzi s pixelovým písmem, takže se ERW dá přečíst i na hlavním panelu."
+  },
+  {
+    file: "varianta-4-mono.svg",
+    small: "varianta-4-mono-maly.svg",
+    name: "Varianta 4 černobílá – Balík ERW",
+    tag: "černobílá",
+    desc: "Stejný tvar jako varianta 4, jen v černé, bílé a šedé. Bílé víko s kolejí, šedé tělo, tmavý obrys a nápis. Na tmavém podkladu obrys splyne, ale bílé víko a šedá krabice zůstanou vidět."
+  },
+  {
+    file: "varianta-5.svg",
+    small: "varianta-5-maly.svg",
+    name: "Varianta 5 černobílá – Otevřený balík ERW se šipkou",
+    tag: "vybraná · exportrw.ico",
+    desc: "Krabice s rozevřenými chlopněmi, ze které vyjíždí bílá šipka. Její dřík tvoří kolej (kolejnice a pražce), na krabici je ERW. Spojuje balení, export a železnici. V 16 px jsou chlopně vynechané, zůstává šipka ven z krabice a ERW."
+  }
+];
+
+const sizes = [256, 64, 32, 16];
+
+function fig(file, size, caption) {
+  const f = document.createElement("figure");
+  const img = new Image(size, size);
+  img.src = src(file); img.alt = caption;
+  f.append(img);
+  const c = document.createElement("figcaption"); c.textContent = caption; f.append(c);
+  return f;
+}
+
+function zoomFig(file) {
+  // vykreslí ikonu do plátna 16×16 a zvětší ho po pixelech
+  const f = document.createElement("figure"); f.className = "zoom";
+  const cv = document.createElement("canvas"); cv.width = 16; cv.height = 16;
+  const img = new Image();
+  img.onload = () => cv.getContext("2d").drawImage(img, 0, 0, 16, 16);
+  img.src = src(file);
+  f.append(cv);
+  const c = document.createElement("figcaption"); c.textContent = "16 px zvětšeno"; f.append(c);
+  return f;
+}
+
+const root = document.getElementById("variants");
+for (const v of variants) {
+  const sec = document.createElement("section"); sec.className = "variant";
+  sec.innerHTML = `<h2>${v.name}${v.tag ? `<span class="tag">${v.tag}</span>` : ""}</h2><p>${v.desc}</p>`;
+  const rows = document.createElement("div"); rows.className = "rows";
+  for (const mode of ["light", "dark"]) {
+    const bg = document.createElement("div"); bg.className = "bg " + mode;
+    for (const s of sizes) {
+      bg.append(fig(s <= 16 && v.small ? v.small : v.file, s, s + " px"));
+    }
+    bg.append(zoomFig(v.small || v.file));
+    rows.append(bg);
+  }
+  sec.append(rows);
+
+  const tb = document.createElement("div"); tb.className = "taskbar";
+  for (const mode of ["light", "dark"]) {
+    const t = document.createElement("div"); t.className = "tb " + mode;
+    const slot = document.createElement("div"); slot.className = "slot";
+    const i = new Image(24, 24); i.src = src(v.file); slot.append(i);
+    t.append(slot, document.createTextNode(mode === "light" ? "hlavní panel – světlý motiv (24 px)" : "hlavní panel – tmavý motiv (24 px)"));
+    tb.append(t);
+  }
+  sec.append(tb);
+  root.append(sec);
+}
+</script>
+</body>
+</html>
