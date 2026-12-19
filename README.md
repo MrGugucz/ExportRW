@@ -52,6 +52,14 @@ Program dříve vycházel pod názvem *TS Objekty Export*.
 - **Více tratí najednou** – jeden společný ZIP (sdílené objekty jen jednou), nebo ZIP pro každou trať.
 - **Doplnění chybějících objektů z jiného PC** – výměna seznamů chybějících objektů ve formátu JSON.
 - **Seznam chybějících objektů** do schránky (např. pro dotaz na Discordu) nebo do TXT souboru.
+- **Nahrání ZIPu od kamaráda do RailWorks** – nejdřív ukáže, co je nové a co už máte; vaše soubory
+  se bez souhlasu nepřepíší, přepsané se zálohují a celé nahrání jde vrátit. Pak trať zkontroluje znovu.
+- **Proč se složka kopíruje** – u každé složky je vidět, který objekt z jiné složky ji potřebuje.
+- **Na kterých tratích se složka používá** – pravým tlačítkem na složku nebo v jejím detailu.
+- **Chybějící placené DLC** – trať, která potřebuje DLC, jež nemáte, to rovnou ukáže
+  (kamarád ho poslat nemůže, jde jen koupit).
+- **Přetažení myší** – ZIP nebo seznam `.json` stačí pustit do okna.
+- **Čeština i angličtina** – jazyk podle Windows, přepíná se tlačítkem 🌐 vpravo nahoře.
 - **Automatické aktualizace** ověřované digitálním podpisem Ed25519.
 - **Rychlost** – paralelní čtení disku a vlastní parser binárního formátu SERZ.
 
@@ -101,6 +109,20 @@ jen jednou, nebo **samostatný ZIP pro každou trať**.
    Lze načíst i více seznamů najednou, společné objekty se zkopírují jen jednou.
 3. Export obsahuje pouze objekty ze seznamu, které jsou na tomto počítači k dispozici (DLC nikdy).
 
+### Nahrání ZIPu do RailWorks
+
+Tlačítko **📦 Nahrát ZIP do RailWorks…** (nebo přetažení ZIPu do okna) nejdřív porovná obsah ZIPu
+s vaší složkou RailWorks:
+
+- **Nové** soubory se nahrají.
+- **Stejné** se přeskočí.
+- **Jiná verze** se **nepřepíše**, pokud ji sami nezaškrtnete – u každého souboru je velikost a datum
+  u vás i v ZIPu, takže novější opravené soubory si omylem nepřepíšete starší verzí.
+
+Přepsané soubory se zálohují do složky `zalohy` vedle programu a poslední nahrání vrátí tlačítko **↶**.
+Obsah DLC a oficiální tratě se z ZIPu nikdy nenahrají. Po nahrání jde trať rovnou zkontrolovat,
+jestli jí ještě něco chybí.
+
 ## Nastavení a soubory
 
 Nastavení se mění v aplikaci tlačítkem **⚙ Nastavení** (vpravo nahoře):
@@ -119,6 +141,8 @@ na PC bez ohledu na trať, takže vynechání a výjimky jde nastavit dopředu.
 |--------|-------|
 | `nastaveni.dat` | Nastavení výše, uložené zašifrovaně – mění se jen v aplikaci. Ruční úprava se pozná a takové nastavení se nepoužije (zabudované DLC platí vždy). |
 | `vystupni_slozka.txt` | Naposledy použitá výstupní složka. |
+| `jazyk.txt` | Zvolený jazyk (`cs` / `en`). |
+| `zalohy\` | Zálohy souborů přepsaných při nahrání ZIPu a záznamy pro jejich vrácení. |
 
 Starší verze ukládaly nastavení do `dlc_seznam.txt`, `vynechane_slozky.txt` a `potvrzeny_freeware.txt`.
 Nová verze je při prvním spuštění převezme do `nastaveni.dat` a smaže.
@@ -139,6 +163,9 @@ ts-objekty-export --cli <RailWorks> --seznam <a.json[,b.json…]> [výstupní sl
 | `--scenar <GUID>` | analyzovat jen jeden scénář |
 | `--ulozit-seznam <soubor.json>` | uložit seznam chybějících objektů |
 | `--zvlast` | u více tratí vytvořit ZIP pro každou trať zvlášť |
+| `--vsechny-slozky` | přehled všech složek v `Assets` (bez trati) |
+| `--pouziti` | vypsat, na kterých tratích se které složky používají |
+| `--porovnat-zip <zip>` | porovnat ZIP se složkou RailWorks, nic nezapisuje |
 
 ## Jak to funguje
 
@@ -177,6 +204,8 @@ Bez klíče vznikne nepodepsaný instalátor, který automatická aktualizace od
 | `src/dlc.rs` | pravidla pro rozpoznání DLC |
 | `src/export.rs` | kopírování souborů a tvorba ZIPu |
 | `src/list.rs` | seznamy chybějících objektů (JSON) |
+| `src/import.rs` | nahrání ZIPu do RailWorks, zálohy a vrácení |
+| `src/i18n.rs` | čeština / angličtina |
 | `src/update.rs` | kontrola a ověření aktualizací |
 | `src/bin/ts-sign.rs` | nástroj pro podepisování vydání |
 | `installer/` | instalátor a odinstalátor |

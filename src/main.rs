@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[macro_use]
+mod i18n;
 mod changelog;
 mod dlc;
 mod export;
@@ -17,6 +19,19 @@ use scan::{Analysis, RouteInfo, Scope, Status};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
+
+const START_WARNING_EN: &str = "\
+COPIED OBJECTS ARE FOR YOUR PERSONAL USE ONLY.
+
+• The program puts the objects used by the selected route into a separate folder
+  and a ZIP archive (e.g. for a backup or moving them to another PC of your own).
+
+• The program NEVER copies objects from DLC or other official or paid content
+  (Dovetail Games / RSC / Kuju and other paid packs). Such folders are listed
+  separately in the README as not used.
+
+• The copied objects belong to their authors. Without their permission you must
+  not distribute them further, upload them to the internet or sell them.";
 
 const START_WARNING: &str = "\
 ZKOPÍROVANÉ OBJEKTY JSOU JEN PRO VAŠI OSOBNÍ POTŘEBU.
@@ -228,9 +243,9 @@ impl App {
         self.load_scenarios();
         self.analysis = None;
         self.error = if self.rw_path.is_empty() {
-            Some("Nenašel jsem instalaci RailWorks – vyberte ji ručně.".into())
+            Some(tr!("Nenašel jsem instalaci RailWorks – vyberte ji ručně.", "RailWorks installation not found – please select it manually.").into())
         } else if self.routes.is_empty() {
-            Some("V této složce nejsou žádné tratě (Content\\Routes).".into())
+            Some(tr!("V této složce nejsou žádné tratě (Content\\Routes).", "There are no routes in this folder (Content\\Routes).").into())
         } else {
             None
         };
@@ -244,7 +259,7 @@ impl App {
                 Msg::UpdateStarted(r) => {
                     self.busy = false;
                     if let Err(e) = r {
-                        self.error = Some(format!("Aktualizace selhala: {e}"));
+                        self.error = Some(trf!("Aktualizace selhala: {e}", "Update failed: {e}"));
                     }
                 }
                 Msg::RouteUsage(r) => {
@@ -262,7 +277,7 @@ impl App {
                             self.zip_overwrite.clear();
                             self.zip_filter.clear();
                         }
-                        Err(e) => self.error = Some(format!("ZIP nejde přečíst: {e}")),
+                        Err(e) => self.error = Some(trf!("ZIP nejde přečíst: {e}", "Can't read the ZIP: {e}")),
                     }
                 }
                 Msg::ZipDone(r) => {
@@ -280,8 +295,8 @@ impl App {
                             self.zip_done = Some(d);
                         }
                         Err(e) => {
-                            self.error = Some(format!(
-                                "Nahrání selhalo: {e}. Co se stihlo nahrát, jde vrátit tlačítkem ↶ vedle „Nahrát ZIP“."
+                            self.error = Some(trf!(
+                                "Nahrání selhalo: {e}. Co se stihlo nahrát, jde vrátit tlačítkem ↶ vedle „Nahrát ZIP“.", "Install failed: {e}. What was installed so far can be undone with the ↶ button next to “Install ZIP”."
                             ))
                         }
                     }
@@ -364,7 +379,7 @@ impl App {
         let ctx2 = ctx.clone();
         self.busy = true;
         self.error = None;
-        self.progress = ("Připravuji aktualizaci…".into(), 0.0);
+        self.progress = (tr!("Připravuji aktualizaci…", "Preparing the update…").into(), 0.0);
         std::thread::spawn(move || {
             let r = update::download_and_run(&info, &prog);
             let ok = r.is_ok();
@@ -407,8 +422,8 @@ impl App {
         let l = list::MissingList::from_analysis(a);
         let name = format!("{}_chybi.json", export::sanitize(&a.route.name));
         let Some(path) = rfd::FileDialog::new()
-            .set_title("Uložit seznam chybějících objektů")
-            .add_filter("Seznam objektů (JSON)", &["json"])
+            .set_title(tr!("Uložit seznam chybějících objektů", "Save the list of missing objects"))
+            .add_filter(tr!("Seznam objektů (JSON)", "Object list (JSON)"), &["json"])
             .set_file_name(&name)
             .save_file()
         else {
@@ -417,8 +432,8 @@ impl App {
         match l.save(&path) {
             Ok(()) => {
                 self.error = None;
-                self.list_saved = Some(format!(
-                    "Seznam uložen ({} objektů v {} složkách): {}",
+                self.list_saved = Some(trf!(
+                    "Seznam uložen ({} objektů v {} složkách): {}", "List saved ({} objects in {} folders): {}",
                     l.objects(),
                     l.items.len(),
                     path.display()
@@ -434,8 +449,8 @@ impl App {
             Some(p) => p,
             None => {
                 let Some(p) = rfd::FileDialog::new()
-                    .set_title("Načíst seznamy chybějících objektů z jiného PC (lze vybrat více)")
-                    .add_filter("Seznam objektů (JSON)", &["json"])
+                    .set_title(tr!("Načíst seznamy chybějících objektů z jiného PC (lze vybrat více)", "Load lists of missing objects from another PC (you can select several)"))
+                    .add_filter(tr!("Seznam objektů (JSON)", "Object list (JSON)"), &["json"])
                     .pick_files()
                 else {
                     return;
@@ -472,7 +487,7 @@ impl App {
         self.last_export = None;
         self.list_saved = None;
         self.error = None;
-        self.progress = ("Načítám seznam…".into(), 0.0);
+        self.progress = (tr!("Načítám seznam…", "Loading the list…").into(), 0.0);
         std::thread::spawn(move || {
             let r = list::analyze_list(&rw, &l, &rules, &wl, &prog);
             let _ = tx.send(Msg::Analysis(r));
@@ -494,7 +509,7 @@ impl App {
         let ctx2 = ctx.clone();
         self.busy = true;
         self.error = None;
-        self.progress = ("Zjišťuji, které tratě složky používají…".into(), 0.0);
+        self.progress = (tr!("Zjišťuji, které tratě složky používají…", "Finding out which routes use the folders…").into(), 0.0);
         std::thread::spawn(move || {
             let r = scan::route_usage(&rw, &rules, &wl, &prog);
             let _ = tx.send(Msg::RouteUsage(r));
@@ -511,8 +526,8 @@ impl App {
             Some(p) => p,
             None => {
                 let Some(p) = rfd::FileDialog::new()
-                    .set_title("Nahrát ZIP s objekty do RailWorks (lze vybrat více)")
-                    .add_filter("ZIP s objekty", &["zip"])
+                    .set_title(tr!("Nahrát ZIP s objekty do RailWorks (lze vybrat více)", "Install a ZIP with objects into RailWorks (you can select several)"))
+                    .add_filter(tr!("ZIP s objekty", "ZIP with objects"), &["zip"])
                     .pick_files()
                 else {
                     return;
@@ -525,7 +540,7 @@ impl App {
         }
         let rw = PathBuf::from(&self.rw_path);
         if !rw.join("Assets").is_dir() {
-            self.error = Some("Nejdřív vyberte složku RailWorks.".into());
+            self.error = Some(tr!("Nejdřív vyberte složku RailWorks.", "Select the RailWorks folder first.").into());
             return;
         }
         self.rules = self.settings.rules();
@@ -538,7 +553,7 @@ impl App {
         self.notice = None;
         self.zip_plan = None;
         self.zip_done = None;
-        self.progress = ("Čtu ZIP…".into(), 0.0);
+        self.progress = (tr!("Čtu ZIP…", "Reading the ZIP…").into(), 0.0);
         std::thread::spawn(move || {
             let r = import::plan(&rw, &paths, &rules, &prog);
             let _ = tx.send(Msg::ZipPlan(r));
@@ -554,7 +569,7 @@ impl App {
         let ctx2 = ctx.clone();
         self.busy = true;
         self.error = None;
-        self.progress = ("Nahrávám do RailWorks…".into(), 0.0);
+        self.progress = (tr!("Nahrávám do RailWorks…", "Installing into RailWorks…").into(), 0.0);
         std::thread::spawn(move || {
             let r = import::apply(&plan, &ow, &prog);
             let _ = tx.send(Msg::ZipDone(r));
@@ -568,7 +583,7 @@ impl App {
         let ctx2 = ctx.clone();
         self.busy = true;
         self.error = None;
-        self.progress = ("Vracím nahrání…".into(), 0.5);
+        self.progress = (tr!("Vracím nahrání…", "Undoing the install…").into(), 0.5);
         std::thread::spawn(move || {
             let r = import::undo(&dir);
             let _ = tx.send(Msg::Undo(r));
@@ -592,7 +607,7 @@ impl App {
     /// Soubory přetažené do okna: ZIP = nahrát do RailWorks, JSON = seznam z jiného PC.
     fn handle_drop(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
         if self.busy {
-            self.notice = Some("Počkejte, až doběhne právě spuštěná akce, a pak soubor přetáhněte znovu.".into());
+            self.notice = Some(tr!("Počkejte, až doběhne právě spuštěná akce, a pak soubor přetáhněte znovu.", "Wait until the running task finishes, then drop the file again.").into());
             return;
         }
         let ext = |p: &PathBuf| p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -601,12 +616,12 @@ impl App {
         if !zips.is_empty() {
             self.start_zip(ctx, Some(zips));
             if !jsons.is_empty() {
-                self.notice = Some("Seznamy .json přetáhněte zvlášť – teď se nahrávají ZIPy.".into());
+                self.notice = Some(tr!("Seznamy .json přetáhněte zvlášť – teď se nahrávají ZIPy.", "Drop the .json lists separately – the ZIPs are being installed now.").into());
             }
         } else if !jsons.is_empty() {
             self.start_import(ctx, Some(jsons));
         } else {
-            self.error = Some("Přetáhnout jde ZIP s objekty nebo seznam chybějících objektů (.json).".into());
+            self.error = Some(tr!("Přetáhnout jde ZIP s objekty nebo seznam chybějících objektů (.json).", "You can drop a ZIP with objects or a list of missing objects (.json).").into());
         }
     }
 
@@ -615,7 +630,7 @@ impl App {
         let Some((prov, prod)) = self.usage_window.clone() else { return };
         let mut open = true;
         let mut recompute = false;
-        egui::Window::new("Na kterých tratích se používá")
+        egui::Window::new(tr!("Na kterých tratích se používá", "Which routes use it"))
             .open(&mut open)
             .collapsible(false)
             .default_width(440.0)
@@ -625,8 +640,8 @@ impl App {
                 match &self.route_usage {
                     Some(u) => match u.get(&scan::key(&prov, &prod)) {
                         Some(v) => {
-                            ui.label(format!(
-                                "Používá ji {} tratí (přímo nebo přes jiný objekt, počítají se i scénáře):",
+                            ui.label(trf!(
+                                "Používá ji {} tratí (přímo nebo přes jiný objekt, počítají se i scénáře):", "Used by {} routes (directly or through another object, scenarios included):",
                                 v.len()
                             ));
                             egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
@@ -636,17 +651,17 @@ impl App {
                             });
                         }
                         None => {
-                            ui.label("Žádná nainstalovaná trať ani její scénáře ji nepoužívají.");
-                            ui.weak("Může jít třeba o vozidla, která používáte jen v jiných scénářích.");
+                            ui.label(tr!("Žádná nainstalovaná trať ani její scénáře ji nepoužívají.", "No installed route or its scenarios use it."));
+                            ui.weak(tr!("Může jít třeba o vozidla, která používáte jen v jiných scénářích.", "It may be, for example, rolling stock you only use in other scenarios."));
                         }
                     },
                     None if self.busy => {
-                        ui.label("Zjišťuji – procházím všechny tratě i se scénáři…");
-                        ui.weak("Může to trvat pár minut, průběh je vidět dole v okně.");
+                        ui.label(tr!("Zjišťuji – procházím všechny tratě i se scénáři…", "Checking – going through all routes including scenarios…"));
+                        ui.weak(tr!("Může to trvat pár minut, průběh je vidět dole v okně.", "This can take a few minutes, progress is shown at the bottom of the window."));
                     }
                     None => {
-                        ui.label("Zatím nezjištěno.");
-                        if ui.add_enabled(!self.busy, egui::Button::new("🔎 Zjistit")).clicked() {
+                        ui.label(tr!("Zatím nezjištěno.", "Not checked yet."));
+                        if ui.add_enabled(!self.busy, egui::Button::new(tr!("🔎 Zjistit", "🔎 Check"))).clicked() {
                             recompute = true;
                         }
                     }
@@ -654,8 +669,8 @@ impl App {
                 if self.route_usage.is_some() {
                     ui.add_space(6.0);
                     if ui
-                        .add_enabled(!self.busy, egui::Button::new("Zjistit znovu"))
-                        .on_hover_text("Např. po nahrání nových objektů nebo tratí")
+                        .add_enabled(!self.busy, egui::Button::new(tr!("Zjistit znovu", "Check again")))
+                        .on_hover_text(tr!("Např. po nahrání nových objektů nebo tratí", "E.g. after installing new objects or routes"))
                         .clicked()
                     {
                         recompute = true;
@@ -681,7 +696,7 @@ impl App {
         let red = Color32::from_rgb(220, 60, 40);
         let mut open = true;
         let mut act: Option<ZipAct> = None;
-        egui::Window::new("📦 Nahrát ZIP do RailWorks")
+        egui::Window::new(tr!("📦 Nahrát ZIP do RailWorks", "📦 Install ZIP into RailWorks"))
             .open(&mut open)
             .collapsible(false)
             .default_size([760.0, 520.0])
@@ -689,24 +704,24 @@ impl App {
             .show(ctx, |ui| {
                 if let Some(d) = &self.zip_done {
                     if d.added + d.replaced == 0 {
-                        ui.label("Nic se nenahrálo – všechno už jste měli.");
+                        ui.label(tr!("Nic se nenahrálo – všechno už jste měli.", "Nothing was installed – you already had everything."));
                     } else {
-                        let rep = if d.replaced > 0 { format!(", přepsáno {}", d.replaced) } else { String::new() };
+                        let rep = if d.replaced > 0 { trf!(", přepsáno {}", ", replaced {}", d.replaced) } else { String::new() };
                         ui.colored_label(
                             green,
-                            RichText::new(format!("✔ Nahráno {} nových souborů{rep} ({}).", d.added, fmt_size(d.bytes))).strong(),
+                            RichText::new(trf!("✔ Nahráno {} nových souborů{rep} ({}).", "✔ Installed {} new files{rep} ({}).", d.added, fmt_size(d.bytes))).strong(),
                         );
                     }
                     if let Some(b) = &d.backup {
                         ui.horizontal(|ui| {
-                            ui.weak("Záloha přepsaných souborů a záznam pro vrácení:");
-                            if ui.small_button("Otevřít složku").clicked() {
+                            ui.weak(tr!("Záloha přepsaných souborů a záznam pro vrácení:", "Backup of replaced files and undo record:"));
+                            if ui.small_button(tr!("Otevřít složku", "Open folder")).clicked() {
                                 let _ = std::process::Command::new("explorer").arg(b).spawn();
                             }
                         });
                     }
                     ui.add_space(8.0);
-                    ui.strong("Zkontrolovat trať");
+                    ui.strong(tr!("Zkontrolovat trať", "Check the route"));
                     let known: Vec<(String, String)> = d
                         .routes
                         .iter()
@@ -714,20 +729,20 @@ impl App {
                         .cloned()
                         .collect();
                     if !known.is_empty() {
-                        ui.weak("Projde trať znovu a ukáže, jestli jí ještě něco chybí.");
+                        ui.weak(tr!("Projde trať znovu a ukáže, jestli jí ještě něco chybí.", "Analyses the route again and shows whether anything is still missing."));
                         for (g, n) in known {
-                            if ui.button(format!("🔍 Zkontrolovat „{n}“")).clicked() {
+                            if ui.button(trf!("🔍 Zkontrolovat „{n}“", "🔍 Check “{n}”")).clicked() {
                                 act = Some(ZipAct::Check(g));
                             }
                         }
                     } else {
                         ui.weak(if d.routes.is_empty() {
-                            "ZIP neříká, pro jakou trať je (vytvořila ho starší verze programu)."
+                            tr!("ZIP neříká, pro jakou trať je (vytvořila ho starší verze programu).", "The ZIP doesn't say which route it is for (it was made by an older version).")
                         } else {
-                            "Trať ze ZIPu tu není nainstalovaná."
+                            tr!("Trať ze ZIPu tu není nainstalovaná.", "The route from the ZIP isn't installed here.")
                         });
                         if let Some(r) = self.sel.and_then(|i| self.routes.get(i)) {
-                            if ui.button(format!("🔍 Zkontrolovat vybranou trať „{}“", r.name)).clicked() {
+                            if ui.button(trf!("🔍 Zkontrolovat vybranou trať „{}“", "🔍 Check the selected route “{}”", r.name)).clicked() {
                                 act = Some(ZipAct::Check(r.guid.clone()));
                             }
                         }
@@ -736,13 +751,13 @@ impl App {
                     ui.horizontal(|ui| {
                         if d.backup.is_some()
                             && ui
-                                .add_enabled(!self.busy, egui::Button::new("↶ Vrátit toto nahrání"))
-                                .on_hover_text("Smaže nově nahrané soubory a obnoví přepsané ze zálohy")
+                                .add_enabled(!self.busy, egui::Button::new(tr!("↶ Vrátit toto nahrání", "↶ Undo this install")))
+                                .on_hover_text(tr!("Smaže nově nahrané soubory a obnoví přepsané ze zálohy", "Deletes the newly installed files and restores the replaced ones from the backup"))
                                 .clicked()
                         {
                             act = Some(ZipAct::Undo);
                         }
-                        if ui.button("Zavřít").clicked() {
+                        if ui.button(tr!("Zavřít", "Close")).clicked() {
                             act = Some(ZipAct::Close);
                         }
                     });
@@ -755,24 +770,24 @@ impl App {
                 ui.label(format!("ZIP: {}", names.join(", ")));
                 if !p.routes.is_empty() {
                     let r: Vec<&str> = p.routes.iter().map(|(_, n)| n.as_str()).collect();
-                    ui.label(format!("Pro trať: {}", r.join(", ")));
+                    ui.label(trf!("Pro trať: {}", "For route: {}", r.join(", ")));
                 }
                 ui.add_space(4.0);
                 let (nn, ns, nd) = (p.count(Kind::New), p.count(Kind::Same), p.count(Kind::Different));
-                ui.colored_label(green, format!("＋ Nové: {nn} souborů ({}) – nahrají se.", fmt_size(p.bytes(Kind::New))));
-                ui.label(format!("=  Stejné jako u vás: {ns} – přeskočí se."));
+                ui.colored_label(green, trf!("＋ Nové: {nn} souborů ({}) – nahrají se.", "＋ New: {nn} files ({}) – will be installed.", fmt_size(p.bytes(Kind::New))));
+                ui.label(trf!("=  Stejné jako u vás: {ns} – přeskočí se.", "=  Same as yours: {ns} – skipped."));
                 if nd > 0 {
                     ui.colored_label(
                         orange,
-                        format!("≠  Jiná verze než u vás: {nd} – vaše soubory se NEPŘEPÍŠOU, pokud u nich nezaškrtnete „přepsat“."),
+                        trf!("≠  Jiná verze než u vás: {nd} – vaše soubory se NEPŘEPÍŠOU, pokud u nich nezaškrtnete „přepsat“.", "≠  Different version than yours: {nd} – your files will NOT be replaced unless you tick “replace”."),
                     );
                 }
                 if !p.skipped_dlc.is_empty() {
                     let f: Vec<&str> = p.skipped_dlc.keys().map(String::as_str).collect();
-                    ui.colored_label(red, format!("✖ Nenahraje se – DLC nebo oficiální obsah: {}", f.join(", ")));
+                    ui.colored_label(red, trf!("✖ Nenahraje se – DLC nebo oficiální obsah: {}", "✖ Won't be installed – DLC or official content: {}", f.join(", ")));
                 }
                 if p.other > 0 {
-                    ui.weak(format!("Ostatní soubory v ZIPu (README apod.): {} – nenahrávají se.", p.other));
+                    ui.weak(trf!("Ostatní soubory v ZIPu (README apod.): {} – nenahrávají se.", "Other files in the ZIP (README etc.): {} – not installed.", p.other));
                 }
                 if nd > 0 {
                     ui.separator();
@@ -785,20 +800,20 @@ impl App {
                         .map(|(i, _)| i)
                         .collect();
                     ui.horizontal(|ui| {
-                        ui.strong("Jiné verze");
-                        ui.add(egui::TextEdit::singleline(&mut self.zip_filter).hint_text("hledat…").desired_width(160.0));
-                        if ui.small_button("Přepsat vše zobrazené").clicked() {
+                        ui.strong(tr!("Jiné verze", "Different versions"));
+                        ui.add(egui::TextEdit::singleline(&mut self.zip_filter).hint_text(tr!("hledat…", "search…")).desired_width(160.0));
+                        if ui.small_button(tr!("Přepsat vše zobrazené", "Replace all shown")).clicked() {
                             self.zip_overwrite.extend(diff.iter().copied());
                         }
-                        if ui.small_button("Nic nepřepisovat").clicked() {
+                        if ui.small_button(tr!("Nic nepřepisovat", "Replace nothing")).clicked() {
                             self.zip_overwrite.clear();
                         }
                     });
-                    let when = |t: Option<std::time::SystemTime>| t.map(export::fmt_date).unwrap_or_else(|| "datum ?".into());
+                    let when = |t: Option<std::time::SystemTime>| t.map(export::fmt_date).unwrap_or_else(|| tr!("datum ?", "date ?").into());
                     let ww = [70.0, (ui.available_width() - 70.0 - 170.0 - 230.0 - 3.0 * COL_GAP).max(160.0), 170.0, 230.0];
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = COL_GAP;
-                        for (i, h) in ["Přepsat", "Soubor", "Váš", "V ZIPu"].iter().enumerate() {
+                        for (i, h) in [tr!("Přepsat", "Replace"), tr!("Soubor", "File"), tr!("Váš", "Yours"), tr!("V ZIPu", "In ZIP")].iter().enumerate() {
                             cell(ui, ww[i], |ui| {
                                 ui.strong(*h);
                             });
@@ -838,9 +853,9 @@ impl App {
                                             };
                                             let d = secs(z) - secs(l);
                                             if d > 3 * 3600 {
-                                                ui.colored_label(green, "novější");
+                                                ui.colored_label(green, tr!("novější", "newer"));
                                             } else if d < -3 * 3600 {
-                                                ui.colored_label(orange, "starší");
+                                                ui.colored_label(orange, tr!("starší", "older"));
                                             }
                                         }
                                     });
@@ -853,21 +868,21 @@ impl App {
                 let n_ow = self.zip_overwrite.len();
                 ui.horizontal(|ui| {
                     let label = if n_ow > 0 {
-                        format!("📥 Nahrát ({nn} nových, {n_ow} přepsat)")
+                        trf!("📥 Nahrát ({nn} nových, {n_ow} přepsat)", "📥 Install ({nn} new, {n_ow} replace)")
                     } else {
-                        format!("📥 Nahrát ({nn} nových)")
+                        trf!("📥 Nahrát ({nn} nových)", "📥 Install ({nn} new)")
                     };
                     if ui.add_enabled(nn + n_ow > 0 && !self.busy, egui::Button::new(label)).clicked() {
                         act = Some(ZipAct::Apply);
                     }
-                    if ui.button("Zrušit").clicked() {
+                    if ui.button(tr!("Zrušit", "Cancel")).clicked() {
                         act = Some(ZipAct::Close);
                     }
                 });
                 if nn + n_ow == 0 {
-                    ui.weak("Není co nahrát – všechno, co je v ZIPu, už máte.");
+                    ui.weak(tr!("Není co nahrát – všechno, co je v ZIPu, už máte.", "Nothing to install – you already have everything in the ZIP."));
                 } else {
-                    ui.weak("Přepsané soubory se zálohují a celé nahrání jde vrátit.");
+                    ui.weak(tr!("Přepsané soubory se zálohují a celé nahrání jde vrátit.", "Replaced files are backed up and the whole install can be undone."));
                 }
             });
         if !open {
@@ -895,20 +910,20 @@ impl App {
             return;
         };
         let (mut go, mut cancel) = (false, false);
-        egui::Window::new("Vrátit nahrání ZIPu?")
+        egui::Window::new(tr!("Vrátit nahrání ZIPu?", "Undo the ZIP install?"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.label(format!("Vrátí se poslední nahrání ({desc}):"));
-                ui.label("•  soubory, které přidalo, se smažou,");
-                ui.label("•  soubory, které přepsalo, se obnoví ze zálohy.");
+                ui.label(trf!("Vrátí se poslední nahrání ({desc}):", "The last install will be undone ({desc}):"));
+                ui.label(tr!("•  soubory, které přidalo, se smažou,", "•  files it added will be deleted,"));
+                ui.label(tr!("•  soubory, které přepsalo, se obnoví ze zálohy.", "•  files it replaced will be restored from the backup."));
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(!self.busy, egui::Button::new("↶ Vrátit")).clicked() {
+                    if ui.add_enabled(!self.busy, egui::Button::new(tr!("↶ Vrátit", "↶ Undo"))).clicked() {
                         go = true;
                     }
-                    if ui.button("Zrušit").clicked() {
+                    if ui.button(tr!("Zrušit", "Cancel")).clicked() {
                         cancel = true;
                     }
                 });
@@ -938,7 +953,7 @@ impl App {
         self.last_batch = None;
         self.list_saved = None;
         self.error = None;
-        self.progress = ("Hledám složky v Assets…".into(), 0.0);
+        self.progress = (tr!("Hledám složky v Assets…", "Looking for folders in Assets…").into(), 0.0);
         std::thread::spawn(move || {
             let r = scan::all_folders(&rw, &rules, &wl, &prog);
             let _ = tx.send(Msg::Analysis(r));
@@ -982,7 +997,7 @@ impl App {
         self.notice = None;
         self.last_export = None;
         self.error = None;
-        self.progress = ("Začínám…".into(), 0.0);
+        self.progress = (tr!("Začínám…", "Starting…").into(), 0.0);
         std::thread::spawn(move || {
             let r = scan::analyze_many(&rw, &routes, &scope, &rules, &wl, &prog);
             let _ = tx.send(Msg::Analysis(r));
@@ -1040,31 +1055,34 @@ impl App {
 
     fn warning_ui(&mut self, ctx: &egui::Context) {
         egui::CentralPanel::default().show(ctx, |ui| {
-            ui.add_space(20.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                language_button(ui);
+            });
+            ui.add_space(4.0);
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new("⚠ VAROVÁNÍ").size(30.0).strong().color(Color32::from_rgb(220, 50, 40)));
+                ui.label(RichText::new(tr!("⚠ VAROVÁNÍ", "⚠ WARNING")).size(30.0).strong().color(Color32::from_rgb(220, 50, 40)));
                 ui.add_space(6.0);
                 ui.label(
-                    RichText::new("ZKOPÍROVANÉ OBJEKTY JEN PRO OSOBNÍ POTŘEBU  •  DLC SE NIKDY NEKOPÍRUJE")
+                    RichText::new(tr!("ZKOPÍROVANÉ OBJEKTY JEN PRO OSOBNÍ POTŘEBU  •  DLC SE NIKDY NEKOPÍRUJE", "COPIED OBJECTS ARE FOR PERSONAL USE ONLY  •  DLC IS NEVER COPIED"))
                         .size(16.0)
                         .strong(),
                 );
             });
             ui.add_space(16.0);
             egui::Frame::group(ui.style()).inner_margin(14.0).show(ui, |ui| {
-                ui.label(RichText::new(START_WARNING).size(14.5));
+                ui.label(RichText::new(tr!(START_WARNING, START_WARNING_EN)).size(14.5));
             });
             ui.add_space(16.0);
             ui.checkbox(
                 &mut self.agree,
-                RichText::new("Rozumím. Zkopírované objekty použiji jen pro osobní potřebu a nebudu je šířit.").size(14.0),
+                RichText::new(tr!("Rozumím. Zkopírované objekty použiji jen pro osobní potřebu a nebudu je šířit.", "I understand. I will use the copied objects for personal use only and will not distribute them.")).size(14.0),
             );
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if ui.add_enabled(self.agree, egui::Button::new(RichText::new("Pokračovat").size(15.0))).clicked() {
+                if ui.add_enabled(self.agree, egui::Button::new(RichText::new(tr!("Pokračovat", "Continue")).size(15.0))).clicked() {
                     self.accepted = true;
                 }
-                if ui.button(RichText::new("Ukončit").size(15.0)).clicked() {
+                if ui.button(RichText::new(tr!("Ukončit", "Quit")).size(15.0)).clicked() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
@@ -1076,17 +1094,18 @@ impl App {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new("⚠ Zkopírované objekty jen pro osobní potřebu – DLC se nikdy nekopíruje.")
+                    RichText::new(tr!("⚠ Zkopírované objekty jen pro osobní potřebu – DLC se nikdy nekopíruje.", "⚠ Copied objects are for personal use only – DLC is never copied."))
                         .color(Color32::from_rgb(220, 60, 40))
                         .strong(),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("📜 Co je nového").on_hover_text("Update log – změny ve všech verzích").clicked() {
+                    language_button(ui);
+                    if ui.button(tr!("📜 Co je nového", "📜 What's new")).on_hover_text(tr!("Update log – změny ve všech verzích", "Update log – changes in all versions")).clicked() {
                         self.show_log = !self.show_log;
                     }
                     if ui
-                        .button("⚙ Nastavení")
-                        .on_hover_text("Placený obsah (DLC), vynechaní tvůrci a složky, potvrzený freeware")
+                        .button(tr!("⚙ Nastavení", "⚙ Settings"))
+                        .on_hover_text(tr!("Placený obsah (DLC), vynechaní tvůrci a složky, potvrzený freeware", "Paid content (DLC), excluded creators and folders, confirmed freeware"))
                         .clicked()
                     {
                         self.show_settings = !self.show_settings;
@@ -1097,10 +1116,10 @@ impl App {
                 ui.horizontal_wrapped(|ui| {
                     ui.colored_label(
                         Color32::from_rgb(230, 150, 40),
-                        "⚠ Soubor s nastavením (nastaveni.dat) byl upraven mimo aplikaci, proto se nepoužil. \
-                         Zabudované DLC platí dál.",
+                        tr!("⚠ Soubor s nastavením (nastaveni.dat) byl upraven mimo aplikaci, proto se nepoužil. \
+                         Zabudované DLC platí dál.", "⚠ The settings file (nastaveni.dat) was changed outside the app, so it wasn't used. The built-in DLC list still applies."),
                     );
-                    if ui.small_button("Začít s čistým nastavením").clicked() {
+                    if ui.small_button(tr!("Začít s čistým nastavením", "Start with clean settings")).clicked() {
                         self.settings.reset();
                     }
                 });
@@ -1108,18 +1127,18 @@ impl App {
             if let Some(u) = self.update.clone() {
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new(format!(
-                            "⬆ Je dostupná nová verze {} (máte {}).",
+                        RichText::new(trf!(
+                            "⬆ Je dostupná nová verze {} (máte {}).", "⬆ A new version {} is available (you have {}).",
                             u.version,
                             update::current()
                         ))
                         .color(Color32::from_rgb(70, 140, 230))
                         .strong(),
                     );
-                    if ui.add_enabled(!self.busy, egui::Button::new("Aktualizovat")).clicked() {
+                    if ui.add_enabled(!self.busy, egui::Button::new(tr!("Aktualizovat", "Update"))).clicked() {
                         self.start_update(ctx);
                     }
-                    if ui.add_enabled(!self.busy, egui::Button::new("Později")).clicked() {
+                    if ui.add_enabled(!self.busy, egui::Button::new(tr!("Později", "Later"))).clicked() {
                         self.update = None;
                     }
                 });
@@ -1148,30 +1167,30 @@ impl App {
                 let ok = batch.iter().filter(|(_, r)| r.is_ok()).count();
                 ui.colored_label(
                     Color32::from_rgb(60, 170, 80),
-                    format!("Hotovo: {ok} z {} tratí vyexportováno do {}", batch.len(), self.out_dir),
+                    trf!("Hotovo: {ok} z {} tratí vyexportováno do {}", "Done: {ok} of {} routes exported to {}", batch.len(), self.out_dir),
                 );
                 egui::ScrollArea::vertical().id_salt("batch").max_height(90.0).show(ui, |ui| {
                     for (name, r) in batch {
                         match r {
-                            Ok(x) => ui.label(format!("✔ {name}: {} souborů ({})", x.files, fmt_size(x.bytes))),
+                            Ok(x) => ui.label(trf!("✔ {name}: {} souborů ({})", "✔ {name}: {} files ({})", x.files, fmt_size(x.bytes))),
                             Err(e) => ui.colored_label(Color32::from_rgb(220, 60, 40), format!("✖ {name}: {e}")),
                         };
                     }
                 });
-                if ui.button("Otevřít výstupní složku").clicked() {
+                if ui.button(tr!("Otevřít výstupní složku", "Open output folder")).clicked() {
                     let _ = std::process::Command::new("explorer").arg(&self.out_dir).spawn();
                 }
             }
             if let Some(x) = self.last_export.clone() {
                 ui.colored_label(
                     Color32::from_rgb(60, 170, 80),
-                    format!("Hotovo: {} souborů ({}) → {}", x.files, fmt_size(x.bytes), x.zip.display()),
+                    trf!("Hotovo: {} souborů ({}) → {}", "Done: {} files ({}) → {}", x.files, fmt_size(x.bytes), x.zip.display()),
                 );
                 ui.horizontal(|ui| {
-                    if ui.button("Otevřít výstupní složku").clicked() {
+                    if ui.button(tr!("Otevřít výstupní složku", "Open output folder")).clicked() {
                         let _ = std::process::Command::new("explorer").arg(&self.out_dir).spawn();
                     }
-                    if !x.folder_deleted && ui.button("Otevřít README").clicked() {
+                    if !x.folder_deleted && ui.button(tr!("Otevřít README", "Open README")).clicked() {
                         let _ = std::process::Command::new("explorer").arg(&x.folder).spawn();
                     }
                 });
@@ -1191,7 +1210,7 @@ impl App {
     /// Okno „Co je nového“: všechny verze, nejnovější nahoře, aktuální zvýrazněná.
     fn changelog_window(&mut self, ctx: &egui::Context) {
         let mut open = self.show_log;
-        egui::Window::new("Co je nového – update log")
+        egui::Window::new(tr!("Co je nového – update log", "What's new – update log"))
             .open(&mut open)
             .collapsible(false)
             .default_size([560.0, 460.0])
@@ -1201,13 +1220,13 @@ impl App {
                     let current = update::current();
                     for r in changelog::RELEASES {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(format!("Verze {}", r.version)).strong().size(15.0));
+                            ui.label(RichText::new(trf!("Verze {}", "Version {}", r.version)).strong().size(15.0));
                             ui.label(RichText::new(r.date).weak());
                             if r.version == current {
-                                ui.label(RichText::new("• tuto máte").color(Color32::from_rgb(60, 170, 80)));
+                                ui.label(RichText::new(tr!("• tuto máte", "• you have this one")).color(Color32::from_rgb(60, 170, 80)));
                             }
                         });
-                        for c in r.changes {
+                        for c in if i18n::en() { r.changes_en } else { r.changes } {
                             ui.horizontal_wrapped(|ui| {
                                 ui.label("•");
                                 ui.label(*c);
@@ -1229,7 +1248,7 @@ impl App {
         let red = Color32::from_rgb(220, 60, 40);
         let mut open = self.show_settings;
         let (mut dlc_changed, mut other_changed) = (false, false);
-        egui::Window::new("Nastavení")
+        egui::Window::new(tr!("Nastavení", "Settings"))
             .open(&mut open)
             .collapsible(false)
             .default_size([620.0, 540.0])
@@ -1237,19 +1256,19 @@ impl App {
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     // --- DLC ---
-                    ui.label(RichText::new("Placený obsah (DLC) – nikdy se nekopíruje").strong().size(15.0));
+                    ui.label(RichText::new(tr!("Placený obsah (DLC) – nikdy se nekopíruje", "Paid content (DLC) – never copied")).strong().size(15.0));
                     ui.label(
-                        RichText::new(format!("Vždy blokováno (nejde vypnout): {}.", dlc::BUILTIN.join(", "))).weak(),
+                        RichText::new(trf!("Vždy blokováno (nejde vypnout): {}.", "Always blocked (can't be turned off): {}.", dlc::BUILTIN.join(", "))).weak(),
                     );
                     ui.horizontal_top(|ui| {
                         let enter = autocomplete_field(
                             ui,
                             "dlc_add",
                             &mut self.new_dlc,
-                            "Tvůrce nebo Tvůrce\\Složka",
+                            tr!("Tvůrce nebo Tvůrce\\Složka", "Creator or Creator\\Folder"),
                             &self.asset_names,
                         );
-                        if ui.button("Přidat do DLC").clicked() || enter {
+                        if ui.button(tr!("Přidat do DLC", "Add to DLC")).clicked() || enter {
                             match self.settings.add_dlc(&self.new_dlc) {
                                 Ok(()) => {
                                     self.new_dlc.clear();
@@ -1265,11 +1284,11 @@ impl App {
                     }
                     let mut remove = None;
                     if self.settings.dlc.is_empty() {
-                        ui.weak("Zatím jste nic nepřidali.");
+                        ui.weak(tr!("Zatím jste nic nepřidali.", "You haven't added anything yet."));
                     }
                     for d in &self.settings.dlc {
                         ui.horizontal(|ui| {
-                            if ui.small_button("✖").on_hover_text("Odebrat ze seznamu DLC").clicked() {
+                            if ui.small_button("✖").on_hover_text(tr!("Odebrat ze seznamu DLC", "Remove from the DLC list")).clicked() {
                                 remove = Some(d.clone());
                             }
                             ui.label(d);
@@ -1283,11 +1302,11 @@ impl App {
                     ui.add_space(8.0);
                     ui.separator();
                     // --- vynechaní tvůrci a složky ---
-                    ui.label(RichText::new("Nekopírovat (vynechané)").strong().size(15.0));
+                    ui.label(RichText::new(tr!("Nekopírovat (vynechané)", "Don't copy (excluded)")).strong().size(15.0));
                     ui.label(
                         RichText::new(
-                            "Celého tvůrce vynecháte i v tabulce pravým tlačítkem na název složky. \
-                             Složky, které od něj přesto chcete, pak v tabulce zaškrtněte – budou tu jako výjimky.",
+                            tr!("Celého tvůrce vynecháte i v tabulce pravým tlačítkem na název složky. \
+                             Složky, které od něj přesto chcete, pak v tabulce zaškrtněte – budou tu jako výjimky.", "You can also exclude a whole creator in the table by right-clicking the folder name. Folders you still want from them you then tick in the table – they show up here as exceptions."),
                         )
                         .weak(),
                     );
@@ -1296,10 +1315,10 @@ impl App {
                             ui,
                             "excl_add",
                             &mut self.new_excl,
-                            "Tvůrce nebo Tvůrce\\Složka",
+                            tr!("Tvůrce nebo Tvůrce\\Složka", "Creator or Creator\\Folder"),
                             &self.asset_names,
                         );
-                        if ui.button("Vynechat").clicked() || enter {
+                        if ui.button(tr!("Vynechat", "Exclude")).clicked() || enter {
                             match self.settings.add_exclusion(&self.new_excl) {
                                 Ok(()) => {
                                     self.new_excl.clear();
@@ -1321,24 +1340,24 @@ impl App {
                     }
                     let mut act = None;
                     if self.settings.excluded_creators.is_empty() && self.settings.excluded_folders.is_empty() {
-                        ui.weak("Nic není vynechané.");
+                        ui.weak(tr!("Nic není vynechané.", "Nothing is excluded."));
                     }
                     for c in &self.settings.excluded_creators {
                         ui.horizontal(|ui| {
-                            if ui.small_button("✖").on_hover_text("Zase kopírovat celého tvůrce").clicked() {
+                            if ui.small_button("✖").on_hover_text(tr!("Zase kopírovat celého tvůrce", "Copy the whole creator again")).clicked() {
                                 act = Some(Act::Creator(c.clone()));
                             }
-                            ui.label(format!("{}   (celý tvůrce)", self.pretty(c)));
+                            ui.label(trf!("{}   (celý tvůrce)", "{}   (whole creator)", self.pretty(c)));
                         });
                         let prefix = format!("{c}\\");
                         for a in self.settings.allowed.iter().filter(|a| a.starts_with(&prefix)) {
                             ui.horizontal(|ui| {
                                 ui.add_space(28.0);
-                                if ui.small_button("✖").on_hover_text("Zrušit výjimku – složka se nebude kopírovat").clicked() {
+                                if ui.small_button("✖").on_hover_text(tr!("Zrušit výjimku – složka se nebude kopírovat", "Remove the exception – the folder won't be copied")).clicked() {
                                     act = Some(Act::Exception(a.clone()));
                                 }
                                 ui.label(
-                                    RichText::new(format!("✔ výjimka: {}", self.pretty(a)))
+                                    RichText::new(trf!("✔ výjimka: {}", "✔ exception: {}", self.pretty(a)))
                                         .color(Color32::from_rgb(60, 170, 80)),
                                 );
                             });
@@ -1346,7 +1365,7 @@ impl App {
                     }
                     for f in &self.settings.excluded_folders {
                         ui.horizontal(|ui| {
-                            if ui.small_button("✖").on_hover_text("Zase kopírovat tuto složku").clicked() {
+                            if ui.small_button("✖").on_hover_text(tr!("Zase kopírovat tuto složku", "Copy this folder again")).clicked() {
                                 act = Some(Act::Folder(f.clone()));
                             }
                             ui.label(self.pretty(f));
@@ -1356,13 +1375,13 @@ impl App {
                     ui.add_space(8.0);
                     ui.separator();
                     // --- freeware ---
-                    ui.label(RichText::new("Potvrzený freeware (složky s archivy .ap)").strong().size(15.0));
+                    ui.label(RichText::new(tr!("Potvrzený freeware (složky s archivy .ap)", "Confirmed freeware (folders with .ap archives)")).strong().size(15.0));
                     if self.settings.freeware.is_empty() {
-                        ui.weak("Žádná složka s .ap zatím není potvrzená. Potvrzuje se v tabulce u složky.");
+                        ui.weak(tr!("Žádná složka s .ap zatím není potvrzená. Potvrzuje se v tabulce u složky.", "No folder with .ap is confirmed yet. You confirm it in the table next to the folder."));
                     }
                     for f in &self.settings.freeware {
                         ui.horizontal(|ui| {
-                            if ui.small_button("✖").on_hover_text("Zrušit potvrzení – složka se zase bude brát jako možné DLC").clicked() {
+                            if ui.small_button("✖").on_hover_text(tr!("Zrušit potvrzení – složka se zase bude brát jako možné DLC", "Remove the confirmation – the folder will be treated as possible DLC again")).clicked() {
                                 act = Some(Act::Freeware(f.clone()));
                             }
                             ui.label(self.pretty(f));
@@ -1384,7 +1403,7 @@ impl App {
             self.rules = self.settings.rules();
             if self.analysis.take().is_some() {
                 self.last_export = None;
-                self.notice = Some("Seznam DLC se změnil – spusťte analýzu znovu.".into());
+                self.notice = Some(tr!("Seznam DLC se změnil – spusťte analýzu znovu.", "The DLC list changed – run the analysis again.").into());
             }
         } else if other_changed {
             if let Some(a) = &mut self.analysis {
@@ -1403,41 +1422,41 @@ impl App {
         {
             ui.horizontal(|ui| {
                 ui.heading("ExportRW");
-                ui.label(RichText::new("export objektů z trati pro Train Simulator Classic").weak());
-                ui.label(RichText::new(format!("verze {}  ·  GNU GPL v3", update::current())).weak()).on_hover_text(
-                    "Svobodný software pod licencí GNU GPL verze 3 – smíte ho používat, upravovat a šířit \
+                ui.label(RichText::new(tr!("export objektů z trati pro Train Simulator Classic", "route object export for Train Simulator Classic")).weak());
+                ui.label(RichText::new(trf!("verze {}  ·  GNU GPL v3", "version {}  ·  GNU GPL v3", update::current())).weak()).on_hover_text(
+                    tr!("Svobodný software pod licencí GNU GPL verze 3 – smíte ho používat, upravovat a šířit \
                      podle jejích podmínek. Je poskytován BEZ JAKÉKOLI ZÁRUKY.\n\
                      Zdrojový kód a plné znění licence: github.com/MrGugucz/ExportRW\n\n\
                      Licence se týká jen tohoto programu, ne objektů, které jím kopírujete – ty patří \
-                     jejich autorům.",
+                     jejich autorům.", "Free software under the GNU GPL version 3 – you may use, modify and distribute it under its terms. It comes WITHOUT ANY WARRANTY.\nSource code and full licence text: github.com/MrGugucz/ExportRW\n\nThe licence covers only this program, not the objects you copy with it – those belong to their authors."),
                 );
             });
             ui.add_space(6.0);
             ui.add_enabled_ui(!self.busy, |ui| {
                 egui::Grid::new("setup").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
-                    ui.label("Složka RailWorks:");
+                    ui.label(tr!("Složka RailWorks:", "RailWorks folder:"));
                     ui.horizontal(|ui| {
                         let r = ui.add(egui::TextEdit::singleline(&mut self.rw_path).desired_width(420.0));
                         if r.lost_focus() {
                             self.load_routes();
                         }
-                        if ui.button("Procházet…").clicked() {
+                        if ui.button(tr!("Procházet…", "Browse…")).clicked() {
                             if let Some(p) = rfd::FileDialog::new().pick_folder() {
                                 self.rw_path = p.display().to_string();
                                 self.load_routes();
                             }
                         }
-                        if ui.button("Načíst tratě").clicked() {
+                        if ui.button(tr!("Načíst tratě", "Load routes")).clicked() {
                             self.load_routes();
                         }
                     });
                     ui.end_row();
 
-                    ui.label(if self.multi { "Tratě:" } else { "Trať:" });
+                    ui.label(if self.multi { tr!("Tratě:", "Routes:") } else { tr!("Trať:", "Route:") });
                     let label_of = |r: &RouteInfo| {
                         let mut label = format!("{}   ({})", r.name, r.guid);
                         if r.official {
-                            label.push_str("   [oficiální/DLC]");
+                            label.push_str(tr!("   [oficiální/DLC]", "   [official/DLC]"));
                         }
                         label
                     };
@@ -1448,7 +1467,7 @@ impl App {
                                 let text = self
                                     .sel
                                     .map(|i| format!("{}   ({})", self.routes[i].name, self.routes[i].guid))
-                                    .unwrap_or_else(|| "– žádná –".into());
+                                    .unwrap_or_else(|| tr!("– žádná –", "– none –").into());
                                 egui::ComboBox::from_id_salt("route").width(520.0).selected_text(text).show_ui(
                                     ui,
                                     |ui| {
@@ -1458,23 +1477,23 @@ impl App {
                                     },
                                 );
                             }
-                            ui.checkbox(&mut self.multi, "více tratí najednou");
+                            ui.checkbox(&mut self.multi, tr!("více tratí najednou", "several routes at once"));
                         });
                         if self.multi {
                             ui.horizontal(|ui| {
-                                ui.label("Hledat:");
+                                ui.label(tr!("Hledat:", "Search:"));
                                 ui.add(egui::TextEdit::singleline(&mut self.route_filter).desired_width(220.0));
                                 let f = self.route_filter.to_lowercase();
                                 let visible: Vec<usize> = (0..self.routes.len())
                                     .filter(|&i| f.is_empty() || label_of(&self.routes[i]).to_lowercase().contains(&f))
                                     .collect();
-                                if ui.button("Vybrat zobrazené").clicked() {
+                                if ui.button(tr!("Vybrat zobrazené", "Select shown")).clicked() {
                                     self.multi_sel.extend(visible.iter().copied());
                                 }
-                                if ui.button("Zrušit výběr").clicked() {
+                                if ui.button(tr!("Zrušit výběr", "Clear selection")).clicked() {
                                     self.multi_sel.clear();
                                 }
-                                ui.label(format!("vybráno: {}", self.multi_sel.len()));
+                                ui.label(trf!("vybráno: {}", "selected: {}", self.multi_sel.len()));
                             });
                             egui::ScrollArea::vertical().id_salt("routes_multi").max_height(140.0).show(ui, |ui| {
                                 let f = self.route_filter.to_lowercase();
@@ -1506,28 +1525,28 @@ impl App {
                     }
                     ui.end_row();
 
-                    ui.label("Co analyzovat:");
+                    ui.label(tr!("Co analyzovat:", "What to analyse:"));
                     ui.horizontal(|ui| {
-                        ui.radio_value(&mut self.scen_mode, false, "celou trať (objekty + vozidla)");
-                        ui.radio_value(&mut self.scen_mode, true, "jen scénáře (lokomotivy a vozy)");
+                        ui.radio_value(&mut self.scen_mode, false, tr!("celou trať (objekty + vozidla)", "the whole route (objects + rolling stock)"));
+                        ui.radio_value(&mut self.scen_mode, true, tr!("jen scénáře (lokomotivy a vozy)", "scenarios only (locomotives and wagons)"));
                     });
                     ui.end_row();
 
                     ui.label("");
                     if self.scen_mode && self.multi {
-                        ui.label("všechny scénáře vybraných tratí");
+                        ui.label(tr!("všechny scénáře vybraných tratí", "all scenarios of the selected routes"));
                     } else if self.scen_mode {
                         ui.horizontal(|ui| {
-                            ui.label("Scénář:");
+                            ui.label(tr!("Scénář:", "Scenario:"));
                             let text = match self.scen_sel.and_then(|i| self.scenarios.get(i)) {
                                 Some((_, n)) => n.clone(),
-                                None => format!("všechny scénáře ({})", self.scenarios.len()),
+                                None => trf!("všechny scénáře ({})", "all scenarios ({})", self.scenarios.len()),
                             };
                             egui::ComboBox::from_id_salt("scen").width(460.0).selected_text(text).show_ui(ui, |ui| {
                                 ui.selectable_value(
                                     &mut self.scen_sel,
                                     None,
-                                    format!("všechny scénáře ({})", self.scenarios.len()),
+                                    trf!("všechny scénáře ({})", "all scenarios ({})", self.scenarios.len()),
                                 );
                                 for (i, (_, n)) in self.scenarios.iter().enumerate() {
                                     ui.selectable_value(&mut self.scen_sel, Some(i), n);
@@ -1535,17 +1554,17 @@ impl App {
                             });
                         });
                     } else {
-                        ui.checkbox(&mut self.include_scenarios, "Započítat i vozidla ze scénářů");
+                        ui.checkbox(&mut self.include_scenarios, tr!("Započítat i vozidla ze scénářů", "Include rolling stock from scenarios"));
                     }
                     ui.end_row();
                 });
                 ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
                     let label = match (self.multi, self.scen_mode) {
-                        (true, true) => format!("🔍 Analyzovat scénáře {} tratí", self.multi_sel.len()),
-                        (true, false) => format!("🔍 Analyzovat {} tratí", self.multi_sel.len()),
-                        (false, true) => "🔍 Analyzovat scénáře".into(),
-                        (false, false) => "🔍 Analyzovat trať".into(),
+                        (true, true) => trf!("🔍 Analyzovat scénáře {} tratí", "🔍 Analyse scenarios of {} routes", self.multi_sel.len()),
+                        (true, false) => trf!("🔍 Analyzovat {} tratí", "🔍 Analyse {} routes", self.multi_sel.len()),
+                        (false, true) => tr!("🔍 Analyzovat scénáře", "🔍 Analyse scenarios").into(),
+                        (false, false) => tr!("🔍 Analyzovat trať", "🔍 Analyse route").into(),
                     };
                     let can = if self.multi { !self.multi_sel.is_empty() } else { self.sel.is_some() };
                     if ui.add_enabled(can, egui::Button::new(RichText::new(label).size(15.0))).clicked() {
@@ -1553,11 +1572,11 @@ impl App {
                     }
                     ui.add_space(20.0);
                     if ui
-                        .button(RichText::new("📥 Načíst seznamy z jiného PC…").size(15.0))
+                        .button(RichText::new(tr!("📥 Načíst seznamy z jiného PC…", "📥 Load lists from another PC…")).size(15.0))
                         .on_hover_text(
-                            "Načte jeden nebo více seznamů chybějících objektů (v dialogu lze vybrat \
+                            tr!("Načte jeden nebo více seznamů chybějících objektů (v dialogu lze vybrat \
                              víc souborů najednou) a vyexportuje jen ty objekty, které má tento PC (bez DLC). \
-                             Objekty společné více seznamům se zkopírují jen jednou.",
+                             Objekty společné více seznamům se zkopírují jen jednou.", "Loads one or more lists of missing objects (you can select several files in the dialog) and exports only the objects this PC has (no DLC). Objects shared by several lists are copied only once."),
                         )
                         .clicked()
                     {
@@ -1565,11 +1584,11 @@ impl App {
                     }
                     ui.add_space(20.0);
                     if ui
-                        .button(RichText::new("📂 Všechny složky v Assets").size(15.0))
+                        .button(RichText::new(tr!("📂 Všechny složky v Assets", "📂 All folders in Assets")).size(15.0))
                         .on_hover_text(
-                            "Načte všechny objekty, které máte v RailWorks, bez ohledu na trať. Hodí se k \
+                            tr!("Načte všechny objekty, které máte v RailWorks, bez ohledu na trať. Hodí se k \
                              nastavení, co se nemá kopírovat: vynechání celých tvůrců (pravým tlačítkem na \
-                             složku), výjimky a potvrzení freewaru.",
+                             složku), výjimky a potvrzení freewaru.", "Loads all objects you have in RailWorks, regardless of route. Useful for setting what not to copy: excluding whole creators (right-click a folder), exceptions and confirming freeware."),
                         )
                         .clicked()
                     {
@@ -1577,12 +1596,12 @@ impl App {
                     }
                     ui.add_space(20.0);
                     if ui
-                        .add_enabled(!self.busy, egui::Button::new(RichText::new("📦 Nahrát ZIP do RailWorks…").size(15.0)))
+                        .add_enabled(!self.busy, egui::Button::new(RichText::new(tr!("📦 Nahrát ZIP do RailWorks…", "📦 Install ZIP into RailWorks…")).size(15.0)))
                         .on_hover_text(
-                            "Nahraje objekty od kamaráda (ZIP z tohoto programu) do vašeho RailWorks. Nejdřív \
+                            tr!("Nahraje objekty od kamaráda (ZIP z tohoto programu) do vašeho RailWorks. Nejdřív \
                              ukáže, co je nové a co už máte. Nic, co už máte, se bez vašeho souhlasu nepřepíše; \
                              přepsané soubory se zálohují a nahrání jde vrátit. ZIP nebo seznam .json můžete \
-                             do okna i přetáhnout myší.",
+                             do okna i přetáhnout myší.", "Installs objects from a friend (a ZIP made by this program) into your RailWorks. It first shows what is new and what you already have. Nothing you already have is replaced without your consent; replaced files are backed up and the install can be undone. You can also drag a ZIP or a .json list into the window."),
                         )
                         .clicked()
                     {
@@ -1591,7 +1610,7 @@ impl App {
                     if let Some((_, desc)) = &self.last_import {
                         if ui
                             .add_enabled(!self.busy, egui::Button::new(RichText::new("↶").size(15.0)))
-                            .on_hover_text(format!("Vrátit poslední nahrání ZIPu ({desc})"))
+                            .on_hover_text(trf!("Vrátit poslední nahrání ZIPu ({desc})", "Undo the last ZIP install ({desc})"))
                             .clicked()
                         {
                             self.confirm_undo = true;
@@ -1615,8 +1634,8 @@ impl App {
                 ui.separator();
                 if let Some(src) = &a.from_list {
                     ui.label(
-                        RichText::new(format!(
-                            "📥 Doplnění podle seznamu z jiného PC: trať „{}“, {} objektů, seznam vytvořen {}.",
+                        RichText::new(trf!(
+                            "📥 Doplnění podle seznamu z jiného PC: trať „{}“, {} objektů, seznam vytvořen {}.", "📥 Top-up from another PC's list: route “{}”, {} objects, list created {}.",
                             a.route.name, src.objects, src.created
                         ))
                         .color(Color32::from_rgb(70, 140, 230))
@@ -1625,21 +1644,21 @@ impl App {
                 } else if a.overview {
                     ui.label(
                         RichText::new(
-                            "📂 Všechny složky v Assets – tady jen nastavíte, co se má kopírovat. Zaškrtávátko \
-                             vlevo = kopírovat složku, pravé tlačítko na název = vynechat celého tvůrce.",
+                            tr!("📂 Všechny složky v Assets – tady jen nastavíte, co se má kopírovat. Zaškrtávátko \
+                             vlevo = kopírovat složku, pravé tlačítko na název = vynechat celého tvůrce.", "📂 All folders in Assets – here you only set what gets copied. Checkbox on the left = copy the folder, right-click the name = exclude the whole creator."),
                         )
                         .color(Color32::from_rgb(70, 140, 230))
                         .strong(),
                     );
                 } else if a.scope.scenarios_only() {
-                    ui.label(RichText::new(format!("Rozsah: {}", a.scope.describe())).strong());
+                    ui.label(RichText::new(trf!("Rozsah: {}", "Scope: {}", a.scope.describe())).strong());
                 }
                 let count = |st: Status| a.products.iter().filter(|p| p.status() == st).count();
                 let copy_bytes: u64 =
                     a.products.iter().filter(|p| p.status() == Status::Copy).map(|p| p.export_size(self.only_needed).1).sum();
                 if a.overview {
-                    ui.label(format!(
-                        "Složek v Assets: {}.  Kopírovalo by se: {}.  Vynecháno vámi: {}.  DLC: {}.  Podezření na DLC: {}.",
+                    ui.label(trf!(
+                        "Složek v Assets: {}.  Kopírovalo by se: {}.  Vynecháno vámi: {}.  DLC: {}.  Podezření na DLC: {}.", "Folders in Assets: {}.  Would be copied: {}.  Excluded by you: {}.  DLC: {}.  Suspected DLC: {}.",
                         a.products.len(),
                         count(Status::Copy),
                         count(Status::Excluded),
@@ -1647,8 +1666,8 @@ impl App {
                         count(Status::SuspectedDlc)
                     ));
                 } else {
-                ui.label(format!(
-                    "Přečteno {} souborů trati a {} objektů.  Ke kopírování: {} složek ({}).  Vynecháno vámi: {}.  DLC: {}.  Podezření na DLC: {}.  Chybí: {}.",
+                ui.label(trf!(
+                    "Přečteno {} souborů trati a {} objektů.  Ke kopírování: {} složek ({}).  Vynecháno vámi: {}.  DLC: {}.  Podezření na DLC: {}.  Chybí: {}.", "Read {} route files and {} objects.  To copy: {} folders ({}).  Excluded by you: {}.  DLC: {}.  Suspected DLC: {}.  Missing: {}.",
                     a.route_files_scanned,
                     a.blueprints_scanned,
                     count(Status::Copy),
@@ -1665,14 +1684,14 @@ impl App {
                     if left == 0 {
                         ui.colored_label(
                             Color32::from_rgb(60, 170, 80),
-                            RichText::new("✔ Po nahrání ZIPu trati nic nechybí.").strong(),
+                            RichText::new(tr!("✔ Po nahrání ZIPu trati nic nechybí.", "✔ After installing the ZIP, nothing is missing from the route.")).strong(),
                         );
                     } else {
                         ui.colored_label(
                             Color32::from_rgb(230, 150, 40),
-                            RichText::new(format!(
+                            RichText::new(trf!(
                                 "⚠ Po nahrání ZIPu trati pořád chybí {left} objektů (ukazuje je filtr „Něco chybí“). \
-                                 Můžete z nich uložit nový seznam pro kamaráda."
+                                 Můžete z nich uložit nový seznam pro kamaráda.", "⚠ After installing the ZIP, the route is still missing {left} objects (the “Something missing” filter shows them). You can save a new list for your friend from them."
                             ))
                             .strong(),
                         );
@@ -1688,26 +1707,26 @@ impl App {
                     ui.horizontal_wrapped(|ui| {
                         ui.colored_label(
                             red,
-                            format!(
+                            trf!(
                                 "✖ Trať potřebuje placený obsah (DLC), který nemáte: {} složek. Ten vám kamarád \
-                                 poslat nemůže – je potřeba ho koupit (např. na Steamu).",
+                                 poslat nemůže – je potřeba ho koupit (např. na Steamu).", "✖ The route needs paid content (DLC) you don't own: {} folders. Your friend can't send it – it has to be bought (e.g. on Steam).",
                                 dlc_missing.len()
                             ),
                         );
-                        if ui.small_button("Zkopírovat seznam").clicked() {
+                        if ui.small_button(tr!("Zkopírovat seznam", "Copy list")).clicked() {
                             ui.ctx().copy_text(dlc_missing.join("\n"));
                         }
                     });
                 }
                 // filtr a hledání v tabulce
                 ui.horizontal(|ui| {
-                    ui.label("Hledat:");
+                    ui.label(tr!("Hledat:", "Search:"));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.table_filter)
-                            .hint_text("složka nebo objekt…")
+                            .hint_text(tr!("složka nebo objekt…", "folder or object…"))
                             .desired_width(200.0),
                     );
-                    if !self.table_filter.is_empty() && ui.small_button("✖").on_hover_text("Smazat hledání").clicked() {
+                    if !self.table_filter.is_empty() && ui.small_button("✖").on_hover_text(tr!("Smazat hledání", "Clear search")).clicked() {
                         self.table_filter.clear();
                     }
                     ui.add_space(12.0);
@@ -1733,14 +1752,14 @@ impl App {
                 // záhlaví mimo posuvnou část – zůstává vždy vidět
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = COL_GAP;
-                    let heads = ["Kopírovat", "Stav", "Složka", "Objektů", "Velikost", "Poznámka"];
+                    let heads = [tr!("Kopírovat", "Copy"), tr!("Stav", "Status"), tr!("Složka", "Folder"), tr!("Objektů", "Objects"), tr!("Velikost", "Size"), tr!("Poznámka", "Note")];
                     for (i, t) in heads.iter().enumerate() {
                         cell(ui, w[i], |ui| {
                             let r = ui.strong(*t);
                             if i == 0 {
                                 r.on_hover_text(
-                                    "▶ rozbalí seznam objektů složky. Odškrtněte složky, které nechcete \
-                                     kopírovat (např. neveřejné objekty) – volba se zapamatuje.",
+                                    tr!("▶ rozbalí seznam objektů složky. Odškrtněte složky, které nechcete \
+                                     kopírovat (např. neveřejné objekty) – volba se zapamatuje.", "▶ expands the folder's object list. Untick folders you don't want to copy (e.g. non-public objects) – the choice is remembered."),
                                 );
                             }
                         });
@@ -1759,7 +1778,7 @@ impl App {
                     .show(ui, |ui| {
                     if visible.is_empty() {
                         ui.add_space(8.0);
-                        ui.weak("Žádná složka neodpovídá filtru.");
+                        ui.weak(tr!("Žádná složka neodpovídá filtru.", "No folder matches the filter."));
                     }
                     for (row, &i) in visible.iter().enumerate() {
                         let p = &a.products[i];
@@ -1775,7 +1794,7 @@ impl App {
                                         let arrow = if open { "▼" } else { "▶" };
                                         if ui
                                             .add(egui::Button::new(arrow).frame(false))
-                                            .on_hover_text("Podrobnosti: objekty, proč se složka kopíruje, na kterých tratích se používá")
+                                            .on_hover_text(tr!("Podrobnosti: objekty, proč se složka kopíruje, na kterých tratích se používá", "Details: objects, why the folder is copied, which routes use it"))
                                             .clicked()
                                         {
                                             expand_toggles.push(rk.clone());
@@ -1788,8 +1807,8 @@ impl App {
                                         if ui
                                             .checkbox(&mut c, "")
                                             .on_hover_text(
-                                                "Kopírovat tuto složku. Pravým tlačítkem na název složky \
-                                                 vynecháte celého tvůrce.",
+                                                tr!("Kopírovat tuto složku. Pravým tlačítkem na název složky \
+                                                 vynecháte celého tvůrce.", "Copy this folder. Right-click the folder name to exclude the whole creator."),
                                             )
                                             .changed()
                                         {
@@ -1798,13 +1817,13 @@ impl App {
                                     }
                                 });
                                 let (txt, col) = match p.status() {
-                                    Status::Copy => ("✔ kopíruje se", Color32::from_rgb(60, 170, 80)),
-                                    Status::Excluded => ("⊘ vynecháno vámi", Color32::from_rgb(150, 110, 200)),
-                                    Status::KnownDlc if !p.installed() => ("✖ DLC – nemáte", Color32::from_rgb(220, 60, 40)),
+                                    Status::Copy => (tr!("✔ kopíruje se", "✔ copied"), Color32::from_rgb(60, 170, 80)),
+                                    Status::Excluded => (tr!("⊘ vynecháno vámi", "⊘ excluded by you"), Color32::from_rgb(150, 110, 200)),
+                                    Status::KnownDlc if !p.installed() => (tr!("✖ DLC – nemáte", "✖ DLC – not owned"), Color32::from_rgb(220, 60, 40)),
                                     Status::KnownDlc => ("✖ DLC", Color32::from_rgb(220, 60, 40)),
-                                    Status::SuspectedDlc => ("? asi DLC (.ap)", Color32::from_rgb(230, 150, 30)),
-                                    Status::NotInstalled => ("– chybí", Color32::GRAY),
-                                    Status::Unused => ("○ nepoužito", Color32::GRAY),
+                                    Status::SuspectedDlc => (tr!("? asi DLC (.ap)", "? likely DLC (.ap)"), Color32::from_rgb(230, 150, 30)),
+                                    Status::NotInstalled => (tr!("– chybí", "– missing"), Color32::GRAY),
+                                    Status::Unused => (tr!("○ nepoužito", "○ unused"), Color32::GRAY),
                                 };
                                 // ⚠ = kopíruje se, ale některé objekty chybí nebo jim chybí textura/model
                                 let warn = p.status() == Status::Copy && (!p.missing.is_empty() || !p.incomplete.is_empty());
@@ -1815,14 +1834,14 @@ impl App {
                                             ui.label(RichText::new(txt).color(col));
                                             let mut tip = Vec::new();
                                             if !p.missing.is_empty() {
-                                                tip.push(format!("{} objektů v této složce na disku chybí", p.missing.len()));
+                                                tip.push(trf!("{} objektů v této složce na disku chybí", "{} objects of this folder are missing on disk", p.missing.len()));
                                             }
                                             if !p.incomplete.is_empty() {
-                                                tip.push(format!("{} objektům chybí textura nebo model", p.incomplete.len()));
+                                                tip.push(trf!("{} objektům chybí textura nebo model", "{} objects are missing a texture or model", p.incomplete.len()));
                                             }
                                             ui.label(RichText::new("⚠").color(Color32::from_rgb(240, 200, 40)).strong())
-                                                .on_hover_text(format!(
-                                                    "{}.\nPodrobnosti po rozkliknutí složky (▶).",
+                                                .on_hover_text(trf!(
+                                                    "{}.\nPodrobnosti po rozkliknutí složky (▶).", "{}.\nDetails when you expand the folder (▶).",
                                                     tip.join(", ")
                                                 ));
                                         });
@@ -1841,20 +1860,20 @@ impl App {
                                         let prov = &p.provider;
                                         if !is_dlc {
                                             if !excluded {
-                                                if ui.button(format!("⊘ Vynechat celého tvůrce {prov}")).clicked() {
+                                                if ui.button(trf!("⊘ Vynechat celého tvůrce {prov}", "⊘ Exclude the whole creator {prov}")).clicked() {
                                                     creator_toggles.push((prov.clone(), false));
                                                     ui.close_menu();
                                                 }
-                                                ui.weak("Pak můžete zaškrtnout složky, které od něj chcete.");
-                                            } else if ui.button(format!("✔ Zase kopírovat celého tvůrce {prov}")).clicked() {
+                                                ui.weak(tr!("Pak můžete zaškrtnout složky, které od něj chcete.", "Then you can tick the folders you want from them."));
+                                            } else if ui.button(trf!("✔ Zase kopírovat celého tvůrce {prov}", "✔ Copy the whole creator {prov} again")).clicked() {
                                                 creator_toggles.push((prov.clone(), true));
                                                 ui.close_menu();
                                             }
                                             ui.separator();
                                         }
                                         if ui
-                                            .button("🔎 Na kterých tratích se používá")
-                                            .on_hover_text("Projde všechny nainstalované tratě i se scénáři")
+                                            .button(tr!("🔎 Na kterých tratích se používá", "🔎 Which routes use it"))
+                                            .on_hover_text(tr!("Projde všechny nainstalované tratě i se scénáři", "Goes through all installed routes including scenarios"))
                                             .clicked()
                                         {
                                             usage_req = Some((p.provider.clone(), p.product.clone()));
@@ -1877,45 +1896,45 @@ impl App {
                                 cell(ui, w[5], |ui| {
                                     let creator_out = self.settings.creator_excluded(&p.provider);
                                     if p.status() == Status::Unused {
-                                        trunc_label(ui, "jen zmíněno, žádný objekt se nepoužívá");
+                                        trunc_label(ui, tr!("jen zmíněno, žádný objekt se nepoužívá", "only mentioned, no object is used"));
                                     } else if p.known_dlc.is_none() && p.excluded && creator_out {
                                         // zaškrtnutí vlevo udělá výjimku – potvrzení freewaru se tu neukazuje,
                                         // aby se nepletlo s výjimkou
-                                        trunc_label(ui, format!("vynechán celý tvůrce {} – zaškrtnutím přidáte výjimku", p.provider));
+                                        trunc_label(ui, trf!("vynechán celý tvůrce {} – zaškrtnutím přidáte výjimku", "whole creator {} excluded – tick to add an exception", p.provider));
                                     } else if p.known_dlc.is_none() && p.excluded {
-                                        trunc_label(ui, "vynecháno – zaškrtnutím vlevo zase kopírovat");
+                                        trunc_label(ui, tr!("vynecháno – zaškrtnutím vlevo zase kopírovat", "excluded – tick on the left to copy again"));
                                     } else if p.has_ap && p.known_dlc.is_none() {
                                         let mut c = p.confirmed_free;
                                         let label = if creator_out {
-                                            "výjimka – potvrzuji, že to NENÍ DLC"
+                                            tr!("výjimka – potvrzuji, že to NENÍ DLC", "exception – I confirm this is NOT DLC")
                                         } else {
-                                            "potvrzuji, že to NENÍ DLC"
+                                            tr!("potvrzuji, že to NENÍ DLC", "I confirm this is NOT DLC")
                                         };
                                         if ui.checkbox(&mut c, label).changed() {
                                             toggles.push((i, c));
                                         }
                                     } else if let Some(r) = &p.known_dlc {
                                         if p.installed() {
-                                            trunc_label(ui, format!("pravidlo „{r}“"));
+                                            trunc_label(ui, trf!("pravidlo „{r}“", "rule “{r}”"));
                                         } else {
-                                            trunc_label(ui, "placený obsah, který nemáte – jde jen koupit");
+                                            trunc_label(ui, tr!("placený obsah, který nemáte – jde jen koupit", "paid content you don't own – can only be bought"));
                                         }
                                     } else if creator_out {
-                                        trunc_label(ui, "výjimka – tvůrce je vynechán");
+                                        trunc_label(ui, tr!("výjimka – tvůrce je vynechán", "exception – the creator is excluded"));
                                     } else if !p.direct {
                                         let n = p.used_by.len();
                                         match p.used_by.keys().next() {
-                                            Some(who) if n > 1 => trunc_label(ui, format!("potřebuje ji {who} a další ({})", n - 1)),
-                                            Some(who) => trunc_label(ui, format!("potřebuje ji {who}")),
-                                            None => trunc_label(ui, "závislost jiného objektu"),
+                                            Some(who) if n > 1 => trunc_label(ui, trf!("potřebuje ji {who} a další ({})", "needed by {who} and others ({})", n - 1)),
+                                            Some(who) => trunc_label(ui, trf!("potřebuje ji {who}", "needed by {who}")),
+                                            None => trunc_label(ui, tr!("závislost jiného objektu", "dependency of another object")),
                                         };
                                     } else if !p.missing.is_empty() || !p.incomplete.is_empty() {
                                         let mut parts = Vec::new();
                                         if !p.missing.is_empty() {
-                                            parts.push(format!("chybí {} objektů", p.missing.len()));
+                                            parts.push(trf!("chybí {} objektů", "{} objects missing", p.missing.len()));
                                         }
                                         if !p.incomplete.is_empty() {
-                                            parts.push(format!("{} bez textur/modelu", p.incomplete.len()));
+                                            parts.push(trf!("{} bez textur/modelu", "{} without textures/model", p.incomplete.len()));
                                         }
                                         trunc_label(ui, parts.join(", "));
                                     }
@@ -1938,17 +1957,17 @@ impl App {
                 if a.overview {
                     ui.label(
                         RichText::new(
-                            "Export se dělá z konkrétní trati – nastavení odsud (vynechané složky a tvůrci, \
-                             freeware) se při něm použije samo.",
+                            tr!("Export se dělá z konkrétní trati – nastavení odsud (vynechané složky a tvůrci, \
+                             freeware) se při něm použije samo.", "Export is done from a specific route – the settings from here (excluded folders and creators, freeware) are applied automatically."),
                         )
                         .weak(),
                     );
                 } else {
                 ui.add_enabled_ui(!self.busy, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label("Výstupní složka:");
+                        ui.label(tr!("Výstupní složka:", "Output folder:"));
                         ui.add(egui::TextEdit::singleline(&mut self.out_dir).desired_width(420.0));
-                        if ui.button("Procházet…").clicked() {
+                        if ui.button(tr!("Procházet…", "Browse…")).clicked() {
                             if let Some(p) = rfd::FileDialog::new().pick_folder() {
                                 self.out_dir = p.display().to_string();
                                 save_out_dir(&self.out_dir);
@@ -1956,38 +1975,38 @@ impl App {
                         }
                     });
                     ui.horizontal(|ui| {
-                        ui.label("Co kopírovat:");
-                        ui.radio_value(&mut self.only_needed, true, "jen potřebné soubory použitých objektů (doporučeno)");
-                        ui.radio_value(&mut self.only_needed, false, "celé složky");
+                        ui.label(tr!("Co kopírovat:", "What to copy:"));
+                        ui.radio_value(&mut self.only_needed, true, tr!("jen potřebné soubory použitých objektů (doporučeno)", "only the needed files of used objects (recommended)"));
+                        ui.radio_value(&mut self.only_needed, false, tr!("celé složky", "whole folders"));
                     });
                     if a.routes.len() > 1 {
                         ui.horizontal(|ui| {
-                            ui.label("Více tratí:");
-                            ui.radio_value(&mut self.split_export, false, "jeden společný ZIP (objekty se neopakují)");
-                            ui.radio_value(&mut self.split_export, true, "ZIP pro každou trať zvlášť");
+                            ui.label(tr!("Více tratí:", "Several routes:"));
+                            ui.radio_value(&mut self.split_export, false, tr!("jeden společný ZIP (objekty se neopakují)", "one shared ZIP (objects aren't repeated)"));
+                            ui.radio_value(&mut self.split_export, true, tr!("ZIP pro každou trať zvlášť", "a separate ZIP for each route"));
                         });
                     }
                     ui.horizontal(|ui| {
                         if a.from_list.is_none() {
                             let official = a.routes.iter().all(|r| r.official);
                             let text = match (a.scope.scenarios_only(), a.routes.len() > 1) {
-                                (true, _) => "Přiložit i soubory scénářů (Content\\Routes\\…\\Scenarios)",
-                                (false, false) => "Přiložit i samotnou trať (Content\\Routes)",
-                                (false, true) => "Přiložit i samotné tratě (Content\\Routes, kromě oficiálních)",
+                                (true, _) => tr!("Přiložit i soubory scénářů (Content\\Routes\\…\\Scenarios)", "Include the scenario files too (Content\\Routes\\…\\Scenarios)"),
+                                (false, false) => tr!("Přiložit i samotnou trať (Content\\Routes)", "Include the route itself too (Content\\Routes)"),
+                                (false, true) => tr!("Přiložit i samotné tratě (Content\\Routes, kromě oficiálních)", "Include the routes themselves too (Content\\Routes, except official ones)"),
                             };
                             ui.add_enabled_ui(!official, |ui| {
                                 ui.checkbox(&mut self.include_route, text);
                             });
                             if official {
-                                ui.label("(oficiální/DLC trať se nepřikládá)");
+                                ui.label(tr!("(oficiální/DLC trať se nepřikládá)", "(an official/DLC route is not included)"));
                             }
                         }
-                        ui.checkbox(&mut self.delete_folder, "Po zabalení smazat nezabalenou složku");
+                        ui.checkbox(&mut self.delete_folder, tr!("Po zabalení smazat nezabalenou složku", "Delete the unpacked folder after zipping"));
                     });
                     ui.horizontal(|ui| {
                         let can = count(Status::Copy) > 0 && !self.out_dir.trim().is_empty();
                         if ui
-                            .add_enabled(can, egui::Button::new(RichText::new("📦 Exportovat a zabalit do ZIP").size(15.0)))
+                            .add_enabled(can, egui::Button::new(RichText::new(tr!("📦 Exportovat a zabalit do ZIP", "📦 Export and pack into ZIP")).size(15.0)))
                             .clicked()
                         {
                             do_export = true;
@@ -1999,12 +2018,12 @@ impl App {
                                 .add_enabled(
                                     missing > 0,
                                     egui::Button::new(
-                                        RichText::new(format!("💾 Uložit seznam chybějících ({missing})…")).size(15.0),
+                                        RichText::new(trf!("💾 Uložit seznam chybějících ({missing})…", "💾 Save missing list ({missing})…")).size(15.0),
                                     ),
                                 )
                                 .on_hover_text(
-                                    "Uloží seznam objektů, které na tomto PC chybí. Na jiném PC ho načtěte \
-                                     tlačítkem „Načíst seznam z jiného PC“ a vyexportuje se jen to, co chybí.",
+                                    tr!("Uloží seznam objektů, které na tomto PC chybí. Na jiném PC ho načtěte \
+                                     tlačítkem „Načíst seznam z jiného PC“ a vyexportuje se jen to, co chybí.", "Saves the list of objects missing on this PC. Load it on another PC with “Load lists from another PC” and only what's missing gets exported."),
                                 )
                                 .clicked()
                             {
@@ -2013,10 +2032,10 @@ impl App {
                         }
                         ui.add_space(8.0);
                         if ui
-                            .add_enabled(missing > 0, egui::Button::new(RichText::new("📋 Do schránky").size(15.0)))
+                            .add_enabled(missing > 0, egui::Button::new(RichText::new(tr!("📋 Do schránky", "📋 To clipboard")).size(15.0)))
                             .on_hover_text(
-                                "Zkopíruje čitelný seznam chybějících objektů – třeba pro dotaz na Discordu, \
-                                 kde je sehnat. Zkrátí se na 2000 znaků, aby se vešel do jedné zprávy.",
+                                tr!("Zkopíruje čitelný seznam chybějících objektů – třeba pro dotaz na Discordu, \
+                                 kde je sehnat. Zkrátí se na 2000 znaků, aby se vešel do jedné zprávy.", "Copies a readable list of missing objects – e.g. to ask on Discord where to get them. It's shortened to 2000 characters to fit in one message."),
                             )
                             .clicked()
                         {
@@ -2024,7 +2043,7 @@ impl App {
                         }
                         if ui
                             .add_enabled(missing > 0, egui::Button::new(RichText::new("📄 TXT…").size(15.0)))
-                            .on_hover_text("Uloží celý seznam chybějících objektů jako textový soubor.")
+                            .on_hover_text(tr!("Uloží celý seznam chybějících objektů jako textový soubor.", "Saves the whole list of missing objects as a text file."))
                             .clicked()
                         {
                             do_save_text = true;
@@ -2060,7 +2079,7 @@ impl App {
                         let t = l.to_text(Some(DISCORD_LIMIT));
                         let n = t.chars().count();
                         ctx.copy_text(t);
-                        self.text_msg = Some(format!("Seznam chybějících je ve schránce ({n} znaků) – vložte ho Ctrl+V."));
+                        self.text_msg = Some(trf!("Seznam chybějících je ve schránce ({n} znaků) – vložte ho Ctrl+V.", "The missing list is in the clipboard ({n} characters) – paste it with Ctrl+V."));
                     } else if let Some(p) = rfd::FileDialog::new()
                         .set_file_name(format!("chybejici_{}.txt", export::sanitize(&l.route_name)))
                         .add_filter("Text", &["txt"])
@@ -2069,8 +2088,8 @@ impl App {
                         let mut bytes = vec![0xEF, 0xBB, 0xBF];
                         bytes.extend_from_slice(l.to_text(None).replace('\n', "\r\n").as_bytes());
                         self.text_msg = Some(match std::fs::write(&p, bytes) {
-                            Ok(()) => format!("Seznam uložen: {}", p.display()),
-                            Err(e) => format!("Uložení selhalo: {e}"),
+                            Ok(()) => trf!("Seznam uložen: {}", "List saved: {}", p.display()),
+                            Err(e) => trf!("Uložení selhalo: {e}", "Saving failed: {e}"),
                         });
                     }
                 }
@@ -2157,11 +2176,11 @@ enum View {
 impl View {
     fn label(self) -> &'static str {
         match self {
-            View::All => "Vše",
-            View::Copy => "Kopíruje se",
-            View::Missing => "Něco chybí",
+            View::All => tr!("Vše", "All"),
+            View::Copy => tr!("Kopíruje se", "Copied"),
+            View::Missing => tr!("Něco chybí", "Something missing"),
             View::Dlc => "DLC",
-            View::Excluded => "Vynecháno",
+            View::Excluded => tr!("Vynecháno", "Excluded"),
         }
     }
 
@@ -2235,7 +2254,7 @@ fn autocomplete_field(ui: &mut egui::Ui, id: &str, text: &mut String, hint: &str
                         accept = Some(m.clone());
                     }
                 }
-                ui.weak("↑↓ vybrat · Tab / Enter doplnit");
+                ui.weak(tr!("↑↓ vybrat · Tab / Enter doplnit", "↑↓ select · Tab / Enter complete"));
             });
             ui.data_mut(|d| d.insert_temp(rect_id, fr.response.rect));
         } else {
@@ -2311,6 +2330,17 @@ fn trunc_label(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Re
 }
 
 /// Rozbalený detail složky: které použité objekty v ní jsou a které chybí.
+/// Přepínač čeština / angličtina (ukazuje jazyk, na který se přepne).
+fn language_button(ui: &mut egui::Ui) {
+    if ui
+        .button(tr!("🌐 English", "🌐 Čeština"))
+        .on_hover_text(tr!("Switch the app to English", "Přepnout aplikaci do češtiny"))
+        .clicked()
+    {
+        i18n::set_en(!i18n::en());
+    }
+}
+
 /// Kolik objektů trati ještě chybí (bez DLC) – pro kontrolu po nahrání ZIPu.
 fn still_missing(a: &Analysis) -> usize {
     a.products
@@ -2337,29 +2367,29 @@ fn product_detail(ui: &mut egui::Ui, p: &scan::ProductEntry, id: usize, usage: O
         let n_missing = if all_missing { p.blueprints.len() } else { missing.len() };
         ui.horizontal_wrapped(|ui| {
             if p.listed {
-                ui.label(format!("Celá složka: {} souborů, {}.", p.files, fmt_size(p.bytes)));
+                ui.label(trf!("Celá složka: {} souborů, {}.", "Whole folder: {} files, {}.", p.files, fmt_size(p.bytes)));
             } else {
-                ui.label(format!("Trať používá {} objektů z této složky.", p.blueprints.len()));
+                ui.label(trf!("Trať používá {} objektů z této složky.", "The route uses {} objects from this folder.", p.blueprints.len()));
             }
             if dlc && !p.installed() {
-                ui.colored_label(red, "Placený obsah (DLC), který nemáte – kamarád ho poslat nemůže, jde jen koupit.");
+                ui.colored_label(red, tr!("Placený obsah (DLC), který nemáte – kamarád ho poslat nemůže, jde jen koupit.", "Paid content (DLC) you don't own – a friend can't send it, it can only be bought."));
             } else if dlc {
-                ui.label("DLC – obsah se nečte ani nekopíruje.");
+                ui.label(tr!("DLC – obsah se nečte ani nekopíruje.", "DLC – the content is neither read nor copied."));
             } else {
-                ui.label(format!("V Assets je: {}.", p.blueprints.len() - n_missing));
+                ui.label(trf!("V Assets je: {}.", "In Assets: {}.", p.blueprints.len() - n_missing));
                 if n_missing > 0 {
-                    ui.colored_label(red, format!("Chybí: {n_missing}."));
+                    ui.colored_label(red, trf!("Chybí: {n_missing}.", "Missing: {n_missing}."));
                 }
                 if !all_missing && !p.incomplete.is_empty() {
-                    ui.colored_label(orange, format!("Bez textur nebo modelu: {}.", p.incomplete.len()))
-                        .on_hover_text("Objekt v Assets je, ale chybí mu soubor, na který odkazuje. Uloží se do seznamu chybějících, takže ho kamarád pošle celý.");
+                    ui.colored_label(orange, trf!("Bez textur nebo modelu: {}.", "Without textures or model: {}.", p.incomplete.len()))
+                        .on_hover_text(tr!("Objekt v Assets je, ale chybí mu soubor, na který odkazuje. Uloží se do seznamu chybějících, takže ho kamarád pošle celý.", "The object is in Assets, but a file it refers to is missing. It goes into the missing list, so your friend sends it complete."));
                 }
                 if !p.needed.is_empty() {
-                    ui.label(format!("Souborů ke kopírování: {}.", p.needed.len()));
+                    ui.label(trf!("Souborů ke kopírování: {}.", "Files to copy: {}.", p.needed.len()));
                 }
             }
             if let Some(d) = &p.dir {
-                if ui.small_button("Otevřít složku").clicked() {
+                if ui.small_button(tr!("Otevřít složku", "Open folder")).clicked() {
                     let _ = std::process::Command::new("explorer").arg(d).spawn();
                 }
             }
@@ -2368,9 +2398,9 @@ fn product_detail(ui: &mut egui::Ui, p: &scan::ProductEntry, id: usize, usage: O
         if !p.used_by.is_empty() {
             ui.label(
                 RichText::new(if p.direct || p.listed {
-                    "Potřebují ji i objekty z jiných složek:"
+                    tr!("Potřebují ji i objekty z jiných složek:", "Objects from other folders need it too:")
                 } else {
-                    "Trať ji nepoužívá přímo – potřebují ji objekty z jiných složek:"
+                    tr!("Trať ji nepoužívá přímo – potřebují ji objekty z jiných složek:", "The route doesn't use it directly – objects from other folders need it:")
                 })
                 .strong(),
             );
@@ -2378,20 +2408,20 @@ fn product_detail(ui: &mut egui::Ui, p: &scan::ProductEntry, id: usize, usage: O
                 ui.label(format!("•  {who}:  {}", bps.iter().cloned().collect::<Vec<_>>().join(", ")));
             }
             if p.used_by.len() > 8 {
-                ui.weak(format!("… a další {}", p.used_by.len() - 8));
+                ui.weak(trf!("… a další {}", "… and {} more", p.used_by.len() - 8));
             }
         }
         ui.horizontal_wrapped(|ui| match usage {
             Some(Some(v)) => {
-                ui.label(format!("Používají ji tratě (i se scénáři): {}", v.join(", ")));
+                ui.label(trf!("Používají ji tratě (i se scénáři): {}", "Used by routes (including scenarios): {}", v.join(", ")));
             }
             Some(None) => {
-                ui.weak("Žádná nainstalovaná trať ani její scénáře ji nepoužívají.");
+                ui.weak(tr!("Žádná nainstalovaná trať ani její scénáře ji nepoužívají.", "No installed route or its scenarios use it."));
             }
             None => {
                 if ui
-                    .small_button("🔎 Na kterých tratích se používá?")
-                    .on_hover_text("Projde všechny nainstalované tratě i se scénáři – může to trvat pár minut.")
+                    .small_button(tr!("🔎 Na kterých tratích se používá?", "🔎 Which routes use it?"))
+                    .on_hover_text(tr!("Projde všechny nainstalované tratě i se scénáři – může to trvat pár minut.", "Goes through all installed routes including scenarios – this can take a few minutes."))
                     .clicked()
                 {
                     want_usage = true;
@@ -2424,14 +2454,14 @@ fn product_detail(ui: &mut egui::Ui, p: &scan::ProductEntry, id: usize, usage: O
                     if dlc {
                         ui.label(format!("•  {b}"));
                     } else if *s == 0 {
-                        ui.colored_label(red, format!("✖  {b}   – v Assets není"));
+                        ui.colored_label(red, trf!("✖  {b}   – v Assets není", "✖  {b}   – not in Assets"));
                     } else if *s == 1 {
                         let refs = &p.incomplete[*b];
                         let mut what = refs.iter().take(2).cloned().collect::<Vec<_>>().join(", ");
                         if refs.len() > 2 {
-                            what.push_str(&format!(" a další {}", refs.len() - 2));
+                            what.push_str(&trf!(" a další {}", " and {} more", refs.len() - 2));
                         }
-                        ui.colored_label(orange, format!("⚠  {b}   – chybí {what}"));
+                        ui.colored_label(orange, trf!("⚠  {b}   – chybí {what}", "⚠  {b}   – missing {what}"));
                     } else {
                         ui.label(RichText::new(format!("✔  {b}")).weak());
                     }
@@ -2471,7 +2501,7 @@ impl eframe::App for App {
                 painter.text(
                     r.center(),
                     egui::Align2::CENTER_CENTER,
-                    "Pusťte sem ZIP s objekty (nahraje se do RailWorks)\nnebo seznam chybějících objektů (.json)",
+                    tr!("Pusťte sem ZIP s objekty (nahraje se do RailWorks)\nnebo seznam chybějících objektů (.json)", "Drop a ZIP with objects here (it will be installed into RailWorks)\nor a list of missing objects (.json)"),
                     egui::FontId::proportional(22.0),
                     Color32::WHITE,
                 );
@@ -2714,6 +2744,10 @@ fn install_fallback_fonts(ctx: &egui::Context) {
 
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // příkazová řádka (--cli, --dump) zůstává česky
+    if !args.first().is_some_and(|a| a.starts_with("--")) {
+        i18n::init(true);
+    }
     if args.first().map(|s| s == "--dump").unwrap_or(false) && args.len() >= 2 {
         // Ladicí výpis textových hodnot ze SERZ/XML souboru.
         struct D;

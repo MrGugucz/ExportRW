@@ -36,6 +36,9 @@ pub struct MissingList {
 
 /// 1 objekt, 2–4 objekty, 5+ objektů
 fn objekt_tvar(n: usize) -> &'static str {
+    if crate::i18n::en() {
+        return if n == 1 { "object" } else { "objects" };
+    }
     match n {
         1 => "objekt",
         2..=4 => "objekty",
@@ -74,13 +77,13 @@ impl MissingList {
     fn text_with(&self, per_folder: usize, max_folders: usize) -> String {
         let whole: Vec<&ListItem> = self.items.iter().filter(|i| i.folder_missing).collect();
         let partial: Vec<&ListItem> = self.items.iter().filter(|i| !i.folder_missing).collect();
-        let mut s = format!(
-            "Chybějící objekty – {} ({} {} v {} {})\n```\n",
+        let mut s = trf!(
+            "Chybějící objekty – {} ({} {} v {} {})\n```\n", "Missing objects – {} ({} {} in {} {})\n```\n",
             self.route_name,
             self.objects(),
             objekt_tvar(self.objects()),
             self.items.len(),
-            if self.items.len() == 1 { "složce" } else { "složkách" }
+            if self.items.len() == 1 { tr!("složce", "folder") } else { tr!("složkách", "folders") }
         );
         let mut shown = 0usize;
         let mut section = |s: &mut String, title: &str, items: &[&ListItem], whole: bool| {
@@ -100,14 +103,14 @@ impl MissingList {
                 } else {
                     let inc = it.incomplete.len();
                     if inc > 0 {
-                        s.push_str(&format!(
-                            "Assets\\{}\\{} – chybí {n} (z toho {inc} {} bez textur nebo modelu)\n",
+                        s.push_str(&trf!(
+                            "Assets\\{}\\{} – chybí {n} (z toho {inc} {} bez textur nebo modelu)\n", "Assets\\{}\\{} – {n} missing ({inc} of them {} without textures or model)\n",
                             it.provider,
                             it.product,
                             objekt_tvar(inc)
                         ));
                     } else {
-                        s.push_str(&format!("Assets\\{}\\{} – chybí {n}\n", it.provider, it.product));
+                        s.push_str(&trf!("Assets\\{}\\{} – chybí {n}\n", "Assets\\{}\\{} – {n} missing\n", it.provider, it.product));
                     }
                 }
                 if !whole {
@@ -115,16 +118,16 @@ impl MissingList {
                         s.push_str(&format!("    {b}\n"));
                     }
                     if per_folder > 0 && n > per_folder {
-                        s.push_str(&format!("    … a dalších {}\n", n - per_folder));
+                        s.push_str(&trf!("    … a dalších {}\n", "    … and {} more\n", n - per_folder));
                     }
                 }
             }
             s.push('\n');
         };
-        section(&mut s, "Celé složky, které chybí:", &whole, true);
-        section(&mut s, "Složky, ve kterých něco chybí:", &partial, false);
+        section(&mut s, tr!("Celé složky, které chybí:", "Whole folders that are missing:"), &whole, true);
+        section(&mut s, tr!("Složky, ve kterých něco chybí:", "Folders with something missing:"), &partial, false);
         if shown < self.items.len() {
-            s.push_str(&format!("… a dalších {} složek\n", self.items.len() - shown));
+            s.push_str(&trf!("… a dalších {} složek\n", "… and {} more folders\n", self.items.len() - shown));
         }
         while s.ends_with("\n\n") {
             s.pop();
@@ -209,19 +212,19 @@ impl MissingList {
             "missing": items,
         });
         let text = serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?;
-        std::fs::write(path, text).map_err(|e| format!("Nelze uložit seznam: {e}"))
+        std::fs::write(path, text).map_err(|e| trf!("Nelze uložit seznam: {e}", "Can't save the list: {e}"))
     }
 
     pub fn load(path: &Path) -> Result<MissingList, String> {
-        let bytes = std::fs::read(path).map_err(|e| format!("Nelze načíst seznam: {e}"))?;
+        let bytes = std::fs::read(path).map_err(|e| trf!("Nelze načíst seznam: {e}", "Can't load the list: {e}"))?;
         let text = crate::xml::decode_text(&bytes);
-        let v: Value = serde_json::from_str(&text).map_err(|_| "Soubor není platný seznam (JSON).".to_string())?;
+        let v: Value = serde_json::from_str(&text).map_err(|_| tr!("Soubor není platný seznam (JSON).", "The file is not a valid list (JSON).").to_string())?;
         if v["format"].as_str() != Some(FORMAT) {
-            return Err("Tohle není seznam z ExportRW.".into());
+            return Err(tr!("Tohle není seznam z ExportRW.", "This is not a list from ExportRW.").into());
         }
         let s = |x: &Value| x.as_str().unwrap_or("").to_string();
         let mut items = Vec::new();
-        for it in v["missing"].as_array().ok_or("Seznam neobsahuje položky.")? {
+        for it in v["missing"].as_array().ok_or(tr!("Seznam neobsahuje položky.", "The list has no items."))? {
             let provider = s(&it["provider"]);
             let product = s(&it["product"]);
             // ochrana proti nesmyslům / pokusům o cesty mimo Assets
@@ -303,7 +306,7 @@ impl MissingList {
             route_name: match names.len() {
                 1 => names.remove(0),
                 2 | 3 => names.join(" + "),
-                _ => format!("Více seznamů ({n})"),
+                _ => trf!("Více seznamů ({n})", "Several lists ({n})"),
             },
             route_guid: String::new(),
             created,
@@ -344,7 +347,7 @@ pub fn analyze_list(
     progress: crate::scan::Progress,
 ) -> Result<Analysis, String> {
     if list.items.is_empty() {
-        return Err("Seznam je prázdný – na prvním PC nic nechybí.".into());
+        return Err(tr!("Seznam je prázdný – na prvním PC nic nechybí.", "The list is empty – nothing is missing on the first PC.").into());
     }
     let route = crate::scan::RouteInfo {
         guid: list.route_guid.clone(),

@@ -1,9 +1,10 @@
-//! Update log – co se změnilo v jednotlivých verzích (nejnovější první).
+//! Update log – co se změnilo v jednotlivých verzích (nejnovější první), česky i anglicky.
 
 pub struct Release {
     pub version: &'static str,
     pub date: &'static str,
     pub changes: &'static [&'static str],
+    pub changes_en: &'static [&'static str],
 }
 
 pub const RELEASES: &[Release] = &[
@@ -18,6 +19,15 @@ pub const RELEASES: &[Release] = &[
             "Nové tlačítko „📂 Všechny složky v Assets“: ukáže všechny objekty na PC bez ohledu na trať, \
              takže vynechání a výjimky jde nastavit dopředu.",
             "Nová ikona programu i instalátoru.",
+        ],
+        changes_en: &[
+            "Autocomplete in Settings: in the DLC and exclusion fields just type the start of a name \
+             (e.g. “kal”) and pick a suggestion with the arrow keys and Tab, or by clicking.",
+            "Ticking a folder of an excluded creator now only adds an exception for that creator; it is no \
+             longer written into the confirmed freeware.",
+            "New “📂 All folders in Assets” button: shows all objects on the PC regardless of route, so \
+             exclusions and exceptions can be set in advance.",
+            "New icon for the program and the installer.",
         ],
     },
     Release {
@@ -37,6 +47,20 @@ pub const RELEASES: &[Release] = &[
              (Kuju, DTG, AP, JustTrains, Aerosoft…) jsou zabudovaní a nejdou vypnout. Staré .txt soubory \
              se převezmou automaticky.",
         ],
+        changes_en: &[
+            "The program detects objects that are in Assets but are missing a texture or model. They are \
+             marked ⚠ in the table and go into the missing list, so your friend sends them complete.",
+            "Fixed copying of textures stored in another author's folder (paths like \
+             “..\\..\\..\\..\\josef72\\addon\\…”). These textures were not copied before.",
+            "Update log: the “What's new” button in the top right shows the changes in all versions.",
+            "Excluding a whole creator: right-click the folder name in the table. Folders you still want \
+             from them (even several) you then just tick.",
+            "New ⚙ Settings window: your own paid content (DLC), excluded creators with exceptions, \
+             excluded folders and confirmed freeware in one place.",
+            "Settings are stored encrypted in nastaveni.dat and can only be changed in the app. Paid \
+             creators (Kuju, DTG, AP, JustTrains, Aerosoft…) are built in and can't be turned off. The old \
+             .txt files are taken over automatically.",
+        ],
     },
     Release {
         version: "1.3.3",
@@ -47,6 +71,12 @@ pub const RELEASES: &[Release] = &[
             "Opravena poškozená diakritika v datech tratě (např. „Bujanovsk�_portal_2“). Takové objekty \
              se teď najdou a už se nehlásí jako chybějící, i když na disku jsou.",
         ],
+        changes_en: &[
+            "Fixed tunnels, walls and embankments without textures: the program now also reads .XSec \
+             cross-sections and copies the textures they refer to.",
+            "Fixed broken accented characters in route data (e.g. “Bujanovsk�_portal_2”). Such objects are \
+             now found and no longer reported as missing when they are on disk.",
+        ],
     },
     Release {
         version: "1.3.2",
@@ -56,6 +86,12 @@ pub const RELEASES: &[Release] = &[
              se při aktualizaci přejmenují.",
             "Program je svobodný software pod licencí GNU GPL v3.",
             "Upravené upozornění: jen pro osobní potřebu jsou zkopírované objekty, ne program.",
+        ],
+        changes_en: &[
+            "The program is now called ExportRW (formerly TS Objekty Export). Desktop and Start menu \
+             shortcuts are renamed during the update.",
+            "The program is free software under the GNU GPL v3 licence.",
+            "Adjusted notice: it is the copied objects that are for personal use only, not the program.",
         ],
     },
     Release {
@@ -69,6 +105,13 @@ pub const RELEASES: &[Release] = &[
              nebo uložit jako TXT.",
             "Program si pamatuje výstupní složku.",
         ],
+        changes_en: &[
+            "Export and ZIP packing are about 5× faster (files are read only once and compressed on \
+             several threads).",
+            "The folder table has search and a filter: All / Copied / Something missing / DLC / Excluded.",
+            "The missing list can be copied to the clipboard (it fits into a Discord message) or saved as TXT.",
+            "The program remembers the output folder.",
+        ],
     },
     Release {
         version: "1.3.0",
@@ -78,6 +121,12 @@ pub const RELEASES: &[Release] = &[
             "Složky v tabulce jdou rozkliknout (▶) a ukážou, které objekty v nich jsou a které chybí.",
             "Záhlaví tabulky a horní lišta jsou vidět vždy.",
             "Ani v malém okně se nic neořízne, obsah se dá posouvat.",
+        ],
+        changes_en: &[
+            "Route analysis is about 6× faster (folders are scanned on several threads).",
+            "Folders in the table can be expanded (▶) to show which objects are there and which are missing.",
+            "The table header and the top bar are always visible.",
+            "Nothing gets cut off even in a small window, the content can be scrolled.",
         ],
     },
     Release {
@@ -90,16 +139,25 @@ pub const RELEASES: &[Release] = &[
             "Instalátor: při výběru vlastní složky pro program vytvoří podsložku, takže se nerozsype \
              mezi jiné soubory.",
         ],
+        changes_en: &[
+            "Export several routes at once, into one ZIP or a separate ZIP for each route.",
+            "Load several lists of missing objects at once (they are merged).",
+            "Fixed uninstalling: it only deletes the program's files and waits until the program closes.",
+            "Installer: when you choose your own folder for the program, it creates a subfolder so the \
+             files don't get mixed with other files.",
+        ],
     },
     Release {
         version: "1.1.2",
         date: "16. 12. 2026",
         changes: &["Symboly jako ⊘ a → se už nezobrazují jako čtverečky."],
+        changes_en: &["Symbols such as ⊘ and → no longer show up as squares."],
     },
     Release {
         version: "1.1.1",
         date: "16. 12. 2026",
         changes: &["Vybrané složky jde vynechat z kopírování. Volba se pamatuje."],
+        changes_en: &["Selected folders can be excluded from copying. The choice is remembered."],
     },
     Release {
         version: "1.1.0",
@@ -108,6 +166,11 @@ pub const RELEASES: &[Release] = &[
             "Seznam chybějících objektů: na jednom PC se uloží (.json), na jiném se načte a vyexportuje \
              se jen to, co chybí.",
             "Režim „jen scénáře“: exportuje jen lokomotivy a vozy ze scénářů.",
+        ],
+        changes_en: &[
+            "Missing objects list: save it (.json) on one PC, load it on another and only what's missing \
+             gets exported.",
+            "“Scenarios only” mode: exports only the locomotives and wagons from scenarios.",
         ],
     },
     Release {
@@ -118,6 +181,12 @@ pub const RELEASES: &[Release] = &[
             "Objekty z DLC se nikdy nekopírují. README uvádí použité složky i ty vynechané kvůli DLC.",
             "Instalátor a automatické aktualizace s ověřeným podpisem.",
         ],
+        changes_en: &[
+            "First version: finds the objects used by a route and copies them into a ZIP.",
+            "Objects from DLC are never copied. The README lists the folders used and those left out \
+             because of DLC.",
+            "Installer and automatic updates with a verified signature.",
+        ],
     },
 ];
 
@@ -126,5 +195,12 @@ mod tests {
     #[test]
     fn newest_entry_is_this_version() {
         assert_eq!(super::RELEASES[0].version, env!("CARGO_PKG_VERSION"), "doplň update log pro novou verzi");
+    }
+
+    #[test]
+    fn every_release_is_translated() {
+        for r in super::RELEASES {
+            assert_eq!(r.changes.len(), r.changes_en.len(), "anglický update log verze {}", r.version);
+        }
     }
 }

@@ -6,6 +6,17 @@ use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub const WARNING_EN: &str = "\
+NOTICE – COPIED OBJECTS ARE FOR PERSONAL USE ONLY
+-------------------------------------------------
+The objects in this archive are for your personal use only (e.g. a backup or
+moving them between your own computers). The copied objects belong to their
+authors. Without their permission you must NOT distribute them further, upload
+them to the internet or sell them.
+
+The tool NEVER copies objects from DLC or other official or paid content.
+Such folders are listed separately in this file as not used.";
+
 pub const WARNING: &str = "\
 UPOZORNĚNÍ – ZKOPÍROVANÉ OBJEKTY JEN PRO OSOBNÍ POTŘEBU
 -------------------------------------------------------
@@ -118,89 +129,89 @@ pub fn readme(a: &Analysis, o: &ExportOptions, route_copied: bool, files: u64, b
         s.push_str("\r\n");
     };
     l("==========================================================================");
-    l(" ExportRW – objekty použité v trati (Train Simulator Classic)");
+    l(tr!(" ExportRW – objekty použité v trati (Train Simulator Classic)", " ExportRW – objects used by the route (Train Simulator Classic)"));
     l("==========================================================================");
     l("");
-    for line in WARNING.lines() {
+    for line in tr!(WARNING, WARNING_EN).lines() {
         l(line);
     }
     l("");
     if a.routes.len() > 1 {
-        l(&format!("Tratě ({}), objekty společné více tratím jsou v ZIPu jen jednou:", a.routes.len()));
+        l(&trf!("Tratě ({}), objekty společné více tratím jsou v ZIPu jen jednou:", "Routes ({}), objects shared by several routes are in the ZIP only once:", a.routes.len()));
         for r in &a.routes {
             l(&format!("                 {}   ({})", r.name, r.guid));
         }
     } else {
-        l(&format!("Trať:            {}", a.route.name));
+        l(&trf!("Trať:            {}", "Route:           {}", a.route.name));
         if !a.route.guid.is_empty() {
-            l(&format!("GUID trati:      {}", a.route.guid));
+            l(&trf!("GUID trati:      {}", "Route GUID:      {}", a.route.guid));
         }
     }
-    l(&format!("Vytvořeno:       {}", now_string()));
+    l(&trf!("Vytvořeno:       {}", "Created:         {}", now_string()));
     if let Some(src) = &a.from_list {
-        l("Typ exportu:     DOPLNĚNÍ podle seznamu chybějících objektů z jiného PC");
+        l(tr!("Typ exportu:     DOPLNĚNÍ podle seznamu chybějících objektů z jiného PC", "Export type:     TOP-UP from another PC's list of missing objects"));
         if src.lists > 1 {
-            l(&format!(
-                "Seznamy:         {} sloučených seznamů, celkem {} objektů (každý jen jednou)",
+            l(&trf!(
+                "Seznamy:         {} sloučených seznamů, celkem {} objektů (každý jen jednou)", "Lists:           {} merged lists, {} objects in total (each only once)",
                 src.lists, src.objects
             ));
         } else {
-            l(&format!(
-                "Seznam:          {} objektů, vytvořen {} (verze programu {})",
+            l(&trf!(
+                "Seznam:          {} objektů, vytvořen {} (verze programu {})", "List:            {} objects, created {} (program version {})",
                 src.objects, src.created, src.app_version
             ));
         }
         if !src.scope_desc.is_empty() {
-            l(&format!("Rozsah na PC 1:  {}", src.scope_desc));
+            l(&trf!("Rozsah na PC 1:  {}", "Scope on PC 1:   {}", src.scope_desc));
         }
-        l("                 Obsahuje jen ty objekty, které tento PC má (a nejsou DLC).");
+        l(tr!("                 Obsahuje jen ty objekty, které tento PC má (a nejsou DLC).", "                 Contains only the objects this PC has (and that aren't DLC)."));
     } else {
-        l(&format!("Rozsah:          {}", a.scope.describe()));
-        let what = if a.scope.scenarios_only() { "Soubory scénářů" } else { "Samotná trať" };
+        l(&trf!("Rozsah:          {}", "Scope:           {}", a.scope.describe()));
+        let what = if a.scope.scenarios_only() { tr!("Soubory scénářů", "Scenario files") } else { tr!("Samotná trať", "The route itself") };
         l(&format!(
             "{what}: {}",
             if route_copied {
-                "přiloženy (Content\\Routes\\GUID…)"
+                tr!("přiloženy (Content\\Routes\\GUID…)", "included (Content\\Routes\\GUID…)")
             } else if o.include_route && a.routes.iter().all(|r| r.official) {
-                "NEPŘILOŽENY – trať je oficiální/DLC"
+                tr!("NEPŘILOŽENY – trať je oficiální/DLC", "NOT INCLUDED – the route is official/DLC")
             } else {
-                "nepřiloženy"
+                tr!("nepřiloženy", "not included")
             }
         ));
     }
-    l(&format!(
-        "Režim:           {}",
-        if o.only_needed { "jen potřebné soubory použitých objektů" } else { "celé složky" }
+    l(&trf!(
+        "Režim:           {}", "Mode:            {}",
+        if o.only_needed { tr!("jen potřebné soubory použitých objektů", "only the needed files of used objects") } else { tr!("celé složky", "whole folders") }
     ));
-    l(&format!("Celkem zkopírováno: {} souborů, {}", files, fmt_size(bytes)));
+    l(&trf!("Celkem zkopírováno: {} souborů, {}", "Copied in total: {} files, {}", files, fmt_size(bytes)));
     l("");
-    l("Obsah ZIPu má stejnou strukturu jako složka RailWorks (Assets\\…),");
-    l("takže ho lze rozbalit přímo do složky RailWorks.");
+    l(tr!("Obsah ZIPu má stejnou strukturu jako složka RailWorks (Assets\\…),", "The ZIP has the same structure as the RailWorks folder (Assets\\…),"));
+    l(tr!("takže ho lze rozbalit přímo do složky RailWorks.", "so it can be extracted straight into the RailWorks folder."));
 
     let group = |st: Status| a.products.iter().filter(move |p| p.status() == st);
 
     l("");
     l("--------------------------------------------------------------------------");
-    l(" 1) POUŽITÉ SLOŽKY – zkopírováno");
+    l(tr!(" 1) POUŽITÉ SLOŽKY – zkopírováno", " 1) USED FOLDERS – copied"));
     l("--------------------------------------------------------------------------");
     let mut any = false;
     for p in group(Status::Copy) {
         any = true;
         let mut notes = Vec::new();
         if !p.direct {
-            notes.push("jen jako závislost jiného objektu".to_string());
+            notes.push(tr!("jen jako závislost jiného objektu", "only as a dependency of another object").to_string());
         }
         if p.has_ap {
-            notes.push("obsahuje .ap – uživatel potvrdil, že nejde o DLC".to_string());
+            notes.push(tr!("obsahuje .ap – uživatel potvrdil, že nejde o DLC", "contains .ap – the user confirmed it is not DLC").to_string());
         }
         if !p.missing.is_empty() {
-            notes.push(format!("{} objektů v ní chybí", p.missing.len()));
+            notes.push(trf!("{} objektů v ní chybí", "{} objects missing in it", p.missing.len()));
         }
         if !p.incomplete.is_empty() {
-            notes.push(format!("{} objektům chybí textura nebo model", p.incomplete.len()));
+            notes.push(trf!("{} objektům chybí textura nebo model", "{} objects are missing a texture or model", p.incomplete.len()));
         }
-        l(&format!(
-            "  {}   ({} souborů, {}, použito objektů: {}){}",
+        l(&trf!(
+            "  {}   ({} souborů, {}, použito objektů: {}){}", "  {}   ({} files, {}, objects used: {}){}",
             p.rel(),
             p.export_size(o.only_needed).0,
             fmt_size(p.export_size(o.only_needed).1),
@@ -209,77 +220,77 @@ pub fn readme(a: &Analysis, o: &ExportOptions, route_copied: bool, files: u64, b
         ));
     }
     if !any {
-        l("  (žádné)");
+        l(tr!("  (žádné)", "  (none)"));
     }
 
     let excluded: Vec<_> = group(Status::Excluded).collect();
     if !excluded.is_empty() {
         l("");
         l("--------------------------------------------------------------------------");
-        l(" 1b) VYNECHÁNO na přání uživatele (např. neveřejné objekty) – nezkopírováno");
+        l(tr!(" 1b) VYNECHÁNO na přání uživatele (např. neveřejné objekty) – nezkopírováno", " 1b) EXCLUDED at the user's request (e.g. non-public objects) – not copied"));
         l("--------------------------------------------------------------------------");
         for p in excluded {
-            l(&format!("  {}   (použito objektů: {})", p.rel(), p.blueprints.len()));
+            l(&trf!("  {}   (použito objektů: {})", "  {}   (objects used: {})", p.rel(), p.blueprints.len()));
         }
     }
 
     l("");
     l("--------------------------------------------------------------------------");
-    l(" 2) NEPOUŽITÉ – DLC / oficiální nebo placený obsah (nikdy se nekopíruje)");
+    l(tr!(" 2) NEPOUŽITÉ – DLC / oficiální nebo placený obsah (nikdy se nekopíruje)", " 2) NOT USED – DLC / official or paid content (never copied)"));
     l("--------------------------------------------------------------------------");
     any = false;
     for p in group(Status::KnownDlc) {
         any = true;
-        l(&format!(
-            "  {}   (použito objektů: {}, pravidlo: \"{}\")",
+        l(&trf!(
+            "  {}   (použito objektů: {}, pravidlo: \"{}\")", "  {}   (objects used: {}, rule: \"{}\")",
             p.rel(),
             p.blueprints.len(),
             p.known_dlc.as_deref().unwrap_or("")
         ));
     }
     if !any {
-        l("  (žádné)");
+        l(tr!("  (žádné)", "  (none)"));
     }
 
     l("");
     l("--------------------------------------------------------------------------");
-    l(" 3) NEPOUŽITÉ – podezření na DLC (složka obsahuje archiv .ap)");
+    l(tr!(" 3) NEPOUŽITÉ – podezření na DLC (složka obsahuje archiv .ap)", " 3) NOT USED – suspected DLC (the folder contains an .ap archive)"));
     l("--------------------------------------------------------------------------");
     any = false;
     for p in group(Status::SuspectedDlc) {
         any = true;
-        l(&format!("  {}   (použito objektů: {})", p.rel(), p.blueprints.len()));
+        l(&trf!("  {}   (použito objektů: {})", "  {}   (objects used: {})", p.rel(), p.blueprints.len()));
     }
     if !any {
-        l("  (žádné)");
+        l(tr!("  (žádné)", "  (none)"));
     } else {
-        l("  Archivy .ap používá hlavně oficiální DLC. Pokud jste si jisti, že jde");
-        l("  o freeware, můžete to v programu u dané složky potvrdit.");
+        l(tr!("  Archivy .ap používá hlavně oficiální DLC. Pokud jste si jisti, že jde", "  .ap archives are mostly used by official DLC. If you are sure it is"));
+        l(tr!("  o freeware, můžete to v programu u dané složky potvrdit.", "  freeware, you can confirm it for that folder in the program."));
     }
 
     l("");
     l("--------------------------------------------------------------------------");
     l(if a.from_list.is_some() {
-        " 4) CHYBĚJÍCÍ – jsou na seznamu, ale nemá je ani tento PC"
+        tr!(" 4) CHYBĚJÍCÍ – jsou na seznamu, ale nemá je ani tento PC", " 4) MISSING – on the list, but this PC doesn't have them either")
     } else {
-        " 4) CHYBĚJÍCÍ – trať je používá, ale ve vašich Assets nejsou"
+        tr!(" 4) CHYBĚJÍCÍ – trať je používá, ale ve vašich Assets nejsou", " 4) MISSING – the route uses them, but they are not in your Assets")
     });
     l("--------------------------------------------------------------------------");
     any = false;
     for p in group(Status::NotInstalled) {
         any = true;
-        l(&format!("  {}   (použito objektů: {})", p.rel(), p.blueprints.len()));
+        l(&trf!("  {}   (použito objektů: {})", "  {}   (objects used: {})", p.rel(), p.blueprints.len()));
     }
     if !any {
-        l("  (žádné)");
+        l(tr!("  (žádné)", "  (none)"));
     }
 
     let unused: Vec<_> = group(Status::Unused).collect();
     if !unused.is_empty() {
         l("");
         l("--------------------------------------------------------------------------");
-        l(" 4b) NEPOUŽITÉ – jen zmíněné (např. v seznamu balíčků scénáře),");
-        l("     trať z nich nepoužívá žádný objekt, proto se nekopírují");
+        l(tr!(" 4b) NEPOUŽITÉ – jen zmíněné (např. v seznamu balíčků scénáře),", " 4b) NOT USED – only mentioned (e.g. in a scenario's package list),"));
+        l(tr!("     trať z nich nepoužívá žádný objekt, proto se nekopírují", "     the route uses no object from them, so they are not copied"));
         l("--------------------------------------------------------------------------");
         for p in unused {
             l(&format!("  {}", p.rel()));
@@ -294,7 +305,7 @@ pub fn readme(a: &Analysis, o: &ExportOptions, route_copied: bool, files: u64, b
     if !partial.is_empty() {
         l("");
         l("--------------------------------------------------------------------------");
-        l(" 5) CHYBĚJÍCÍ OBJEKTY uvnitř zkopírovaných složek");
+        l(tr!(" 5) CHYBĚJÍCÍ OBJEKTY uvnitř zkopírovaných složek", " 5) MISSING OBJECTS inside the copied folders"));
         l("--------------------------------------------------------------------------");
         for p in partial {
             l(&format!("  {}:", p.rel()));
@@ -302,7 +313,7 @@ pub fn readme(a: &Analysis, o: &ExportOptions, route_copied: bool, files: u64, b
                 l(&format!("      {m}"));
             }
             if p.missing.len() > 30 {
-                l(&format!("      … a dalších {}", p.missing.len() - 30));
+                l(&trf!("      … a dalších {}", "      … and {} more", p.missing.len() - 30));
             }
         }
     }
@@ -310,7 +321,7 @@ pub fn readme(a: &Analysis, o: &ExportOptions, route_copied: bool, files: u64, b
     if !a.parse_errors.is_empty() {
         l("");
         l("--------------------------------------------------------------------------");
-        l(&format!(" Nepodařilo se přečíst {} souborů (z nich se nezjistily odkazy):", a.parse_errors.len()));
+        l(&trf!(" Nepodařilo se přečíst {} souborů (z nich se nezjistily odkazy):", " {} files could not be read (no references were found in them):", a.parse_errors.len()));
         l("--------------------------------------------------------------------------");
         for (f, e) in a.parse_errors.iter().take(50) {
             l(&format!("  {f}: {e}"));
@@ -319,34 +330,34 @@ pub fn readme(a: &Analysis, o: &ExportOptions, route_copied: bool, files: u64, b
 
     l("");
     l("--------------------------------------------------------------------------");
-    l(" Jak to funguje");
+    l(tr!(" Jak to funguje", " How it works"));
     l("--------------------------------------------------------------------------");
     if a.from_list.is_some() {
-        l("  Program načetl seznam objektů, které na jiném PC chybí, a dohledal je");
-        l(&format!("  v Assets tohoto PC. Prošel {} blueprintů objektů a", a.blueprints_scanned));
+        l(tr!("  Program načetl seznam objektů, které na jiném PC chybí, a dohledal je", "  The program loaded the list of objects missing on another PC and looked"));
+        l(&trf!("  v Assets tohoto PC. Prošel {} blueprintů objektů a", "  them up in this PC's Assets. It went through {} object blueprints and", a.blueprints_scanned));
     } else {
-        l(&format!(
-            "  Program přečetl {} souborů trati (dlaždice scenerie, sítě tratí a silnic,",
+        l(&trf!(
+            "  Program přečetl {} souborů trati (dlaždice scenerie, sítě tratí a silnic,", "  The program read {} route files (scenery tiles, track and road networks,",
             a.route_files_scanned
         ));
-        l("  terén, nastavení trati a scénáře) a z nich všechny odkazy na objekty");
-        l(&format!(
-            "  (Poskytovatel\\Produkt\\Blueprint). Pak prošel {} blueprintů objektů a",
+        l(tr!("  terén, nastavení trati a scénáře) a z nich všechny odkazy na objekty", "  terrain, route settings and scenarios) and from them all object references"));
+        l(&trf!(
+            "  (Poskytovatel\\Produkt\\Blueprint). Pak prošel {} blueprintů objektů a", "  (Provider\\Product\\Blueprint). Then it went through {} object blueprints and",
             a.blueprints_scanned
         ));
     }
-    l("  doplnil i jejich závislosti (zvuky, kabiny, podvozky, …) z jiných složek.");
+    l(tr!("  doplnil i jejich závislosti (zvuky, kabiny, podvozky, …) z jiných složek.", "  added their dependencies (sounds, cabs, bogies, …) from other folders."));
     if o.only_needed {
-        l("  Režim: JEN POTŘEBNÉ SOUBORY. Zkopírovány jsou blueprinty použitých objektů");
-        l("  a soubory, na které odkazují (modely .GeoPcDx, textury .TgPcDx, zvuky,");
-        l("  skripty, …), plus soubory se stejným názvem. Archivy .ap (u potvrzeného");
-        l("  freeware) se kopírují celé. Pokud by nějakému objektu ve hře něco chybělo,");
-        l("  použijte režim „celé složky“.");
+        l(tr!("  Režim: JEN POTŘEBNÉ SOUBORY. Zkopírovány jsou blueprinty použitých objektů", "  Mode: NEEDED FILES ONLY. Copied are the blueprints of used objects"));
+        l(tr!("  a soubory, na které odkazují (modely .GeoPcDx, textury .TgPcDx, zvuky,", "  and the files they refer to (.GeoPcDx models, .TgPcDx textures, sounds,"));
+        l(tr!("  skripty, …), plus soubory se stejným názvem. Archivy .ap (u potvrzeného", "  scripts, …), plus files with the same name. .ap archives (of confirmed"));
+        l(tr!("  freeware) se kopírují celé. Pokud by nějakému objektu ve hře něco chybělo,", "  freeware) are copied whole. If an object is missing something in the game,"));
+        l(tr!("  použijte režim „celé složky“.", "  use the “whole folders” mode."));
     } else {
-        l("  Režim: CELÉ SLOŽKY. Kopírují se celé složky Assets\\Poskytovatel\\Produkt,");
-        l("  ze kterých trať používá aspoň jeden objekt.");
+        l(tr!("  Režim: CELÉ SLOŽKY. Kopírují se celé složky Assets\\Poskytovatel\\Produkt,", "  Mode: WHOLE FOLDERS. Whole Assets\\Provider\\Product folders are copied"));
+        l(tr!("  ze kterých trať používá aspoň jeden objekt.", "  from which the route uses at least one object."));
     }
-    l("  Složky z DLC se nečtou ani nekopírují.");
+    l(tr!("  Složky z DLC se nečtou ani nekopírují.", "  DLC folders are neither read nor copied."));
     s
 }
 
@@ -371,9 +382,9 @@ fn unique(base: &Path, name: &str, ext: &str) -> PathBuf {
 pub fn export(a: &Analysis, o: &ExportOptions, progress: Progress) -> Result<ExportResult, String> {
     let routes_to_copy = o.include_route && a.from_list.is_none() && a.routes.iter().any(|r| !r.official);
     if !routes_to_copy && !a.products.iter().any(|p| p.status() == Status::Copy) {
-        return Err("Není co kopírovat – všechny použité objekty jsou DLC, vynechané nebo tady chybí.".into());
+        return Err(tr!("Není co kopírovat – všechny použité objekty jsou DLC, vynechané nebo tady chybí.", "Nothing to copy – all used objects are DLC, excluded or missing here.").into());
     }
-    fs::create_dir_all(&o.out_dir).map_err(|e| format!("Nelze vytvořit výstupní složku: {e}"))?;
+    fs::create_dir_all(&o.out_dir).map_err(|e| trf!("Nelze vytvořit výstupní složku: {e}", "Can't create the output folder: {e}"))?;
     let base = format!("{}_{}", sanitize(&a.route.name), if a.from_list.is_some() { "doplneni" } else if a.scope.scenarios_only() { "vozidla" } else { "objekty" });
     let folder = unique(&o.out_dir, &base, "");
     let zip_name = folder.file_name().unwrap().to_string_lossy().to_string();
@@ -382,11 +393,11 @@ pub fn export(a: &Analysis, o: &ExportOptions, progress: Progress) -> Result<Exp
     // Výstup nesmí ležet uvnitř RailWorks\Assets (kopírovali bychom sami do sebe).
     if let (Ok(out), Ok(assets)) = (o.out_dir.canonicalize(), a.railworks.join("Assets").canonicalize()) {
         if out.starts_with(&assets) {
-            return Err("Výstupní složka nesmí být uvnitř RailWorks\\Assets.".into());
+            return Err(tr!("Výstupní složka nesmí být uvnitř RailWorks\\Assets.", "The output folder must not be inside RailWorks\\Assets.").into());
         }
     }
 
-    progress("Připravuji seznam souborů…", 0.0);
+    progress(tr!("Připravuji seznam souborů…", "Preparing the file list…"), 0.0);
     let mut jobs: Vec<Job> = Vec::new();
     for p in &a.products {
         // Pojistka: kopíruje se VÝHRADNĚ stav Copy (nikdy DLC / podezření na DLC).
@@ -463,8 +474,8 @@ pub fn export(a: &Analysis, o: &ExportOptions, progress: Progress) -> Result<Exp
     let info = info_json(a);
     if keep_folder {
         fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-        fs::write(folder.join(&readme_name), &readme_bytes).map_err(|e| format!("Zápis README selhal: {e}"))?;
-        fs::write(folder.join(INFO_FILE), &info).map_err(|e| format!("Zápis {INFO_FILE} selhal: {e}"))?;
+        fs::write(folder.join(&readme_name), &readme_bytes).map_err(|e| trf!("Zápis README selhal: {e}", "Writing the README failed: {e}"))?;
+        fs::write(folder.join(INFO_FILE), &info).map_err(|e| trf!("Zápis {INFO_FILE} selhal: {e}", "Writing {INFO_FILE} failed: {e}"))?;
     }
 
     let head: [(&str, &[u8]); 2] = [(&readme_name, &readme_bytes), (INFO_FILE, &info)];
@@ -530,13 +541,13 @@ fn prepare(rel: &str, j: &Job, keep_folder: bool) -> Result<Option<Vec<u8>>, Str
     }
     if j.size > IN_MEMORY_MAX {
         if keep_folder {
-            fs::copy(&j.src, &j.dst).map_err(|e| format!("Kopírování {} selhalo: {e}", j.src.display()))?;
+            fs::copy(&j.src, &j.dst).map_err(|e| trf!("Kopírování {} selhalo: {e}", "Copying {} failed: {e}", j.src.display()))?;
         }
         return Ok(None);
     }
-    let data = fs::read(&j.src).map_err(|e| format!("Čtení {} selhalo: {e}", j.src.display()))?;
+    let data = fs::read(&j.src).map_err(|e| trf!("Čtení {} selhalo: {e}", "Reading {} failed: {e}", j.src.display()))?;
     if keep_folder {
-        fs::write(&j.dst, &data).map_err(|e| format!("Zápis {} selhal: {e}", j.dst.display()))?;
+        fs::write(&j.dst, &data).map_err(|e| trf!("Zápis {} selhal: {e}", "Writing {} failed: {e}", j.dst.display()))?;
     }
     let mtime = fs::metadata(&j.src).and_then(|m| m.modified()).ok();
     let mut w = zip::ZipWriter::new(io::Cursor::new(Vec::with_capacity(data.len() / 2 + 256)));
@@ -560,7 +571,7 @@ fn pack(
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::mpsc;
 
-    let zf = File::create(zip_path).map_err(|e| format!("Nelze vytvořit ZIP: {e}"))?;
+    let zf = File::create(zip_path).map_err(|e| trf!("Nelze vytvořit ZIP: {e}", "Can't create the ZIP: {e}"))?;
     let mut zw = zip::ZipWriter::new(BufWriter::with_capacity(1 << 20, zf));
     for (name, data) in head {
         zw.start_file(*name, zip_opts(name, data.len() as u64, Some(SystemTime::now()))).map_err(|e| format!("ZIP: {e}"))?;
@@ -609,7 +620,7 @@ fn pack(
                     if let Some(r) = pending.remove(&i) {
                         break r;
                     }
-                    let (k, r) = rx.recv().map_err(|_| "ZIP: zpracování souborů se nečekaně přerušilo".to_string())?;
+                    let (k, r) = rx.recv().map_err(|_| tr!("ZIP: zpracování souborů se nečekaně přerušilo", "ZIP: file processing stopped unexpectedly").to_string())?;
                     pending.insert(k, r);
                 };
                 let (rel, j) = &jobs[i];
@@ -630,7 +641,7 @@ fn pack(
                 done_bytes += j.size;
                 if i % 25 == 0 || i + 1 == n {
                     progress(
-                        &format!("Kopíruji a balím do ZIP: {} / {n} souborů ({})", i + 1, fmt_size(done_bytes)),
+                        &trf!("Kopíruji a balím do ZIP: {} / {n} souborů ({})", "Copying and packing into ZIP: {} / {n} files ({})", i + 1, fmt_size(done_bytes)),
                         done_bytes as f32 / total as f32,
                     );
                 }

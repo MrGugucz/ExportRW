@@ -150,7 +150,7 @@ pub fn plan(rw: &Path, zips: &[PathBuf], rules: &Rules, progress: Progress) -> R
             .map_err(|e| e.to_string())
             .and_then(|f| zip::ZipArchive::new(f).map_err(|e| e.to_string()))
             .map_err(|e| format!("{name}: {e}"))?;
-        progress(&format!("Čtu {name}…"), 0.0);
+        progress(&trf!("Čtu {name}…", "Reading {name}…"), 0.0);
         for i in 0..z.len() {
             let f = z.by_index_raw(i).map_err(|e| format!("{name}: {e}"))?;
             if f.is_dir() {
@@ -208,7 +208,7 @@ pub fn plan(rw: &Path, zips: &[PathBuf], rules: &Rules, progress: Progress) -> R
     let n = plan.entries.len();
     for (i, e) in plan.entries.iter_mut().enumerate() {
         if i % 50 == 0 {
-            progress(&format!("Porovnávám se soubory v RailWorks: {i} / {n}"), done as f32 / total as f32);
+            progress(&trf!("Porovnávám se soubory v RailWorks: {i} / {n}", "Comparing with the files in RailWorks: {i} / {n}"), done as f32 / total as f32);
         }
         done += e.size;
         let local = rw.join(&e.rel);
@@ -231,7 +231,7 @@ pub fn plan(rw: &Path, zips: &[PathBuf], rules: &Rules, progress: Progress) -> R
             }
         };
     }
-    progress("Porovnání dokončeno.", 1.0);
+    progress(tr!("Porovnání dokončeno.", "Comparison finished."), 1.0);
     Ok(plan)
 }
 
@@ -277,28 +277,28 @@ pub fn apply(plan: &Plan, overwrite: &HashSet<usize>, progress: Progress) -> Res
         k += 1;
         bdir = backups_dir().join(format!("{}_{k}", stamp()));
     }
-    fs::create_dir_all(&bdir).map_err(|e| format!("Nelze vytvořit zálohu {}: {e}", bdir.display()))?;
-    let mut man = File::create(bdir.join(MANIFEST)).map_err(|e| format!("Záloha: {e}"))?;
-    writeln!(man, "{MANIFEST_HEAD}\nRW\t{}", rw.display()).map_err(|e| format!("Záloha: {e}"))?;
+    fs::create_dir_all(&bdir).map_err(|e| trf!("Nelze vytvořit zálohu {}: {e}", "Can't create the backup {}: {e}", bdir.display()))?;
+    let mut man = File::create(bdir.join(MANIFEST)).map_err(|e| trf!("Záloha: {e}", "Backup: {e}"))?;
+    writeln!(man, "{MANIFEST_HEAD}\nRW\t{}", rw.display()).map_err(|e| trf!("Záloha: {e}", "Backup: {e}"))?;
     done.backup = Some(bdir.clone());
 
     let total: u64 = todo.iter().map(|(_, e)| e.size).sum::<u64>().max(1);
     let n = todo.len();
     for (i, (_, e)) in todo.iter().enumerate() {
         if i % 25 == 0 {
-            progress(&format!("Nahrávám do RailWorks: {i} / {n}"), done.bytes as f32 / total as f32);
+            progress(&trf!("Nahrávám do RailWorks: {i} / {n}", "Installing into RailWorks: {i} / {n}"), done.bytes as f32 / total as f32);
         }
         let target = rw.join(&e.rel);
         let replace = e.kind == Kind::Different;
         if replace {
             let b = bdir.join(&e.rel);
             if let Some(p) = b.parent() {
-                fs::create_dir_all(p).map_err(|err| format!("Záloha: {err}"))?;
+                fs::create_dir_all(p).map_err(|err| trf!("Záloha: {err}", "Backup: {err}"))?;
             }
-            fs::copy(&target, &b).map_err(|err| format!("Záloha {}: {err}", target.display()))?;
-            writeln!(man, "R\t{}", e.rel).map_err(|err| format!("Záloha: {err}"))?;
+            fs::copy(&target, &b).map_err(|err| trf!("Záloha {}: {err}", "Backup {}: {err}", target.display()))?;
+            writeln!(man, "R\t{}", e.rel).map_err(|err| trf!("Záloha: {err}", "Backup: {err}"))?;
         } else {
-            writeln!(man, "N\t{}", e.rel).map_err(|err| format!("Záloha: {err}"))?;
+            writeln!(man, "N\t{}", e.rel).map_err(|err| trf!("Záloha: {err}", "Backup: {err}"))?;
         }
         man.flush().ok();
         if let Some(p) = target.parent() {
@@ -320,7 +320,7 @@ pub fn apply(plan: &Plan, overwrite: &HashSet<usize>, progress: Progress) -> Res
         }
         done.bytes += e.size;
     }
-    progress("Nahráno.", 1.0);
+    progress(tr!("Nahráno.", "Installed."), 1.0);
     Ok(done)
 }
 
@@ -337,19 +337,19 @@ pub fn last_import() -> Option<(PathBuf, String)> {
     let lines = read_manifest(&d).ok()?.1;
     let (n, r) = lines.iter().fold((0, 0), |(n, r), (k, _)| if *k == 'N' { (n + 1, r) } else { (n, r + 1) });
     let name = d.file_name()?.to_string_lossy().to_string();
-    Some((d, format!("{name}: {n} nových, {r} přepsaných souborů")))
+    Some((d, trf!("{name}: {n} nových, {r} přepsaných souborů", "{name}: {n} new, {r} replaced files")))
 }
 
 #[allow(clippy::type_complexity)]
 fn read_manifest(dir: &Path) -> Result<(PathBuf, Vec<(char, String)>), String> {
-    let f = File::open(dir.join(MANIFEST)).map_err(|e| format!("Záznam nahrání: {e}"))?;
+    let f = File::open(dir.join(MANIFEST)).map_err(|e| trf!("Záznam nahrání: {e}", "Install record: {e}"))?;
     let mut rw = None;
     let mut lines = Vec::new();
     for (i, l) in BufReader::new(f).lines().enumerate() {
         let l = l.map_err(|e| e.to_string())?;
         if i == 0 {
             if l.trim() != MANIFEST_HEAD {
-                return Err("Neznámý formát záznamu nahrání.".into());
+                return Err(tr!("Neznámý formát záznamu nahrání.", "Unknown install record format.").into());
             }
             continue;
         }
@@ -365,7 +365,7 @@ fn read_manifest(dir: &Path) -> Result<(PathBuf, Vec<(char, String)>), String> {
             _ => {}
         }
     }
-    Ok((rw.ok_or("Záznam nahrání nemá složku RailWorks.")?, lines))
+    Ok((rw.ok_or(tr!("Záznam nahrání nemá složku RailWorks.", "The install record has no RailWorks folder."))?, lines))
 }
 
 /// Vrátí nahrání: nové soubory smaže, přepsané obnoví ze zálohy.
@@ -400,9 +400,9 @@ pub fn undo(dir: &Path) -> Result<String, String> {
         }
     }
     let _ = fs::write(dir.join(UNDONE), "vráceno\n");
-    let mut msg = format!("Nahrání vráceno: smazáno {removed} nových souborů, obnoveno {restored} přepsaných.");
+    let mut msg = trf!("Nahrání vráceno: smazáno {removed} nových souborů, obnoveno {restored} přepsaných.", "Install undone: deleted {removed} new files, restored {restored} replaced ones.");
     if failed > 0 {
-        msg.push_str(&format!(" {failed} souborů se nepodařilo vrátit."));
+        msg.push_str(&trf!(" {failed} souborů se nepodařilo vrátit.", " {failed} files could not be restored."));
     }
     Ok(msg)
 }

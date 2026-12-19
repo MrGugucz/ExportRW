@@ -1,4 +1,4 @@
-﻿//! DLC (placený obsah), vynechané složky a tvůrci, potvrzený freeware.
+//! DLC (placený obsah), vynechané složky a tvůrci, potvrzený freeware.
 //!
 //! Placení tvůrci jsou zabudovaní přímo v programu a nejdou vypnout. Vlastní nastavení
 //! uživatele je v souboru `nastaveni.dat` vedle programu: zašifrované a podepsané, takže
@@ -220,7 +220,7 @@ impl Settings {
 
     pub fn save(&self) -> Result<(), String> {
         let Some(p) = &self.path else { return Ok(()) };
-        fs::write(p, seal(&self.to_text())).map_err(|e| format!("Nastavení nejde uložit: {e}"))
+        fs::write(p, seal(&self.to_text())).map_err(|e| trf!("Nastavení nejde uložit: {e}", "Settings can't be saved: {e}"))
     }
 
     fn save_quiet(&mut self) {
@@ -243,13 +243,13 @@ impl Settings {
     pub fn add_dlc(&mut self, entry: &str) -> Result<(), String> {
         let v = entry.trim().trim_matches(|c| c == '\\' || c == '/').replace('/', "\\");
         if v.is_empty() {
-            return Err("Zadejte tvůrce (např. JustTrains) nebo složku (Tvůrce\\Složka).".into());
+            return Err(tr!("Zadejte tvůrce (např. JustTrains) nebo složku (Tvůrce\\Složka).", "Enter a creator (e.g. JustTrains) or a folder (Creator\\Folder).").into());
         }
         if v.contains("..") || v.contains([':', '*', '?', '"', '<', '>', '|']) || v.matches('\\').count() > 1 {
-            return Err("Zadejte jen „Tvůrce“ nebo „Tvůrce\\Složka“ – tak, jak jsou ve složce Assets.".into());
+            return Err(tr!("Zadejte jen „Tvůrce“ nebo „Tvůrce\\Složka“ – tak, jak jsou ve složce Assets.", "Enter just “Creator” or “Creator\\Folder” – as they are in the Assets folder.").into());
         }
         if is_builtin(&v) || self.dlc.iter().any(|x| lc(x) == lc(&v)) {
-            return Err(format!("„{v}“ už v seznamu DLC je."));
+            return Err(trf!("„{v}“ už v seznamu DLC je.", "“{v}” is already in the DLC list."));
         }
         self.dlc.push(v);
         self.save_quiet();
@@ -320,10 +320,10 @@ impl Settings {
     pub fn add_exclusion(&mut self, entry: &str) -> Result<(), String> {
         let v = lc(entry);
         if v.is_empty() {
-            return Err("Zadejte tvůrce nebo složku (Tvůrce\\Složka).".into());
+            return Err(tr!("Zadejte tvůrce nebo složku (Tvůrce\\Složka).", "Enter a creator or a folder (Creator\\Folder).").into());
         }
         if v.contains("..") || v.contains([':', '*', '?', '"', '<', '>', '|']) || v.matches('\\').count() > 1 {
-            return Err("Zadejte jen „Tvůrce“ nebo „Tvůrce\\Složka“ – tak, jak jsou ve složce Assets.".into());
+            return Err(tr!("Zadejte jen „Tvůrce“ nebo „Tvůrce\\Složka“ – tak, jak jsou ve složce Assets.", "Enter just “Creator” or “Creator\\Folder” – as they are in the Assets folder.").into());
         }
         match v.split_once('\\') {
             Some((p, q)) => self.set_folder_copy(p, q, false),

@@ -63,7 +63,7 @@ pub fn verify(data: &[u8], sig_hex: &str) -> Result<(), String> {
         .try_into()
         .map_err(|_| "podpis má špatnou délku".to_string())?;
     vk.verify(data, &Signature::from_bytes(&sig))
-        .map_err(|_| "podpis nesouhlasí".to_string())
+        .map_err(|_| tr!("podpis nesouhlasí", "the signature doesn't match").to_string())
 }
 
 fn agent() -> ureq::Agent {
@@ -112,7 +112,7 @@ pub fn check() -> Result<Option<UpdateInfo>, String> {
 
 /// Stáhne instalátor, ověří podpis a spustí ho. Volající pak musí aplikaci ukončit.
 pub fn download_and_run(info: &UpdateInfo, progress: &dyn Fn(&str, f32)) -> Result<(), String> {
-    progress("Stahuji podpis…", 0.0);
+    progress(tr!("Stahuji podpis…", "Downloading the signature…"), 0.0);
     let sig = agent()
         .get(&info.sig_url)
         .call()
@@ -133,14 +133,14 @@ pub fn download_and_run(info: &UpdateInfo, progress: &dyn Fn(&str, f32)) -> Resu
         data.extend_from_slice(&buf[..n]);
         if total > 0 {
             progress(
-                &format!("Stahuji verzi {}: {} / {} kB", info.version, data.len() / 1024, total / 1024),
+                &trf!("Stahuji verzi {}: {} / {} kB", "Downloading version {}: {} / {} kB", info.version, data.len() / 1024, total / 1024),
                 data.len() as f32 / total as f32,
             );
         }
     }
 
-    progress("Ověřuji podpis…", 1.0);
-    verify(&data, &sig).map_err(|e| format!("Aktualizace ZABLOKOVÁNA – {e}."))?;
+    progress(tr!("Ověřuji podpis…", "Verifying the signature…"), 1.0);
+    verify(&data, &sig).map_err(|e| trf!("Aktualizace ZABLOKOVÁNA – {e}.", "Update BLOCKED – {e}."))?;
 
     let dir = std::env::temp_dir().join("ts-objekty-update");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -157,6 +157,6 @@ pub fn download_and_run(info: &UpdateInfo, progress: &dyn Fn(&str, f32)) -> Resu
         .arg(&app_dir)
         .current_dir(&dir)
         .spawn()
-        .map_err(|e| format!("Nelze spustit instalátor: {e}"))?;
+        .map_err(|e| trf!("Nelze spustit instalátor: {e}", "Can't start the installer: {e}"))?;
     Ok(())
 }

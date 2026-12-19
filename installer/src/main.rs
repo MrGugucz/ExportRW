@@ -6,6 +6,10 @@
 //! --silent [--dir <složka>]   tichá instalace
 //! --uninstall                 odinstalace (spouští ji Windows z „Aplikace“)
 
+#[macro_use]
+#[allow(dead_code)]
+#[path = "../../src/i18n.rs"]
+mod i18n;
 #[path = "../../src/window_icon.rs"]
 mod window_icon;
 
@@ -28,6 +32,11 @@ const UNINST_NAME: &str = "uninstall.exe";
 const REG_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\TSObjektyExport";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+const WARNING_EN: &str = "\
+The copied objects are FOR YOUR PERSONAL USE ONLY.
+The program never copies objects from DLC or other official or paid content.
+The copied objects belong to their authors – don't distribute them without their permission.";
 
 const WARNING: &str = "\
 Zkopírované objekty jsou JEN PRO VAŠI OSOBNÍ POTŘEBU.
@@ -81,7 +90,7 @@ fn write_retry(path: &Path, data: &[u8]) -> Result<(), String> {
                 let _ = e;
                 std::thread::sleep(Duration::from_millis(500));
             }
-            Err(e) => return Err(format!("Nelze zapsat {}: {e}. Je aplikace zavřená?", path.display())),
+            Err(e) => return Err(trf!("Nelze zapsat {}: {e}. Je aplikace zavřená?", "Can't write {}: {e}. Is the app closed?", path.display())),
         }
     }
 }
@@ -127,7 +136,7 @@ fn shortcuts(
 }
 
 fn install(dir: &Path, desktop: Option<bool>) -> Result<PathBuf, String> {
-    fs::create_dir_all(dir).map_err(|e| format!("Nelze vytvořit {}: {e}", dir.display()))?;
+    fs::create_dir_all(dir).map_err(|e| trf!("Nelze vytvořit {}: {e}", "Can't create {}: {e}", dir.display()))?;
     let exe = dir.join(EXE_NAME);
     write_retry(&exe, APP_EXE)?;
 
@@ -142,7 +151,7 @@ fn install(dir: &Path, desktop: Option<bool>) -> Result<PathBuf, String> {
     shortcuts(&exe, start_menu_lnk(), desktop_lnk(), old_lnks(), desktop);
 
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    let (k, _) = hkcu.create_subkey(REG_KEY).map_err(|e| format!("Registr: {e}"))?;
+    let (k, _) = hkcu.create_subkey(REG_KEY).map_err(|e| trf!("Registr: {e}", "Registry: {e}"))?;
     let s = |v: &str| v.to_string();
     let _ = k.set_value("DisplayName", &s(APP_NAME));
     let _ = k.set_value("DisplayVersion", &s(VERSION));
@@ -167,6 +176,7 @@ const OWN_FILES: &[&str] = &[
     "potvrzeny_freeware.txt",
     "vynechane_slozky.txt",
     "nastaveni.dat",
+    "jazyk.txt",
 ];
 
 fn same_file(a: &Path, b: &Path) -> bool {
@@ -217,7 +227,7 @@ fn uninstall() -> Result<(), String> {
         // Běžící program nejde smazat – pak raději nic neměnit a říct to uživateli.
         let exe = dir.join(EXE_NAME);
         if exe.exists() && fs::remove_file(&exe).is_err() {
-            return Err("Program ExportRW je právě spuštěný. Zavřete ho a spusťte odinstalaci znovu.".into());
+            return Err(tr!("Program ExportRW je právě spuštěný. Zavřete ho a spusťte odinstalaci znovu.", "ExportRW is running right now. Close it and run the uninstaller again.").into());
         }
         for f in OWN_FILES {
             let p = dir.join(f);
@@ -244,7 +254,7 @@ fn uninstall() -> Result<(), String> {
             .current_dir(std::env::temp_dir())
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()
-            .map_err(|e| format!("Nelze dokončit mazání: {e}"))?;
+            .map_err(|e| trf!("Nelze dokončit mazání: {e}", "Can't finish deleting: {e}"))?;
     }
     Ok(())
 }
@@ -281,16 +291,16 @@ impl eframe::App for App {
             match &self.screen {
                 Screen::Install => {
                     egui::Frame::group(ui.style()).show(ui, |ui| {
-                        ui.label(RichText::new("⚠ VAROVÁNÍ").strong().color(Color32::from_rgb(220, 50, 40)));
-                        ui.label(WARNING);
+                        ui.label(RichText::new(tr!("⚠ VAROVÁNÍ", "⚠ WARNING")).strong().color(Color32::from_rgb(220, 50, 40)));
+                        ui.label(tr!(WARNING, WARNING_EN));
                     });
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        ui.label("Složka:");
+                        ui.label(tr!("Složka:", "Folder:"));
                         ui.add(egui::TextEdit::singleline(&mut self.dir).desired_width(300.0));
-                        if ui.button("Procházet…").clicked() {
+                        if ui.button(tr!("Procházet…", "Browse…")).clicked() {
                             let start = PathBuf::from(self.dir.trim());
-                            let mut dlg = rfd::FileDialog::new().set_title("Kam nainstalovat ExportRW");
+                            let mut dlg = rfd::FileDialog::new().set_title(tr!("Kam nainstalovat ExportRW", "Where to install ExportRW"));
                             if let Some(parent) = start.parent().filter(|p| p.exists()) {
                                 dlg = dlg.set_directory(parent);
                             }
@@ -301,27 +311,27 @@ impl eframe::App for App {
                             }
                         }
                     });
-                    ui.checkbox(&mut self.desktop, "Zástupce na ploše");
-                    ui.checkbox(&mut self.run_after, "Spustit po instalaci");
-                    ui.checkbox(&mut self.agree, "Rozumím – zkopírované objekty jen pro osobní potřebu, bez DLC");
+                    ui.checkbox(&mut self.desktop, tr!("Zástupce na ploše", "Desktop shortcut"));
+                    ui.checkbox(&mut self.run_after, tr!("Spustit po instalaci", "Run after installing"));
+                    ui.checkbox(&mut self.agree, tr!("Rozumím – zkopírované objekty jen pro osobní potřebu, bez DLC", "I understand – copied objects for personal use only, no DLC"));
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if ui.add_enabled(self.agree, egui::Button::new("Nainstalovat")).clicked() {
+                        if ui.add_enabled(self.agree, egui::Button::new(tr!("Nainstalovat", "Install"))).clicked() {
                             next = Some(match install(Path::new(self.dir.trim()), Some(self.desktop)) {
                                 Ok(exe) => Screen::Done(exe),
                                 Err(e) => Screen::Error(e),
                             });
                         }
-                        if ui.button("Zrušit").clicked() {
+                        if ui.button(tr!("Zrušit", "Cancel")).clicked() {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
                     });
                 }
                 Screen::Done(exe) => {
-                    ui.label(RichText::new("✔ Nainstalováno.").color(Color32::from_rgb(60, 170, 80)));
+                    ui.label(RichText::new(tr!("✔ Nainstalováno.", "✔ Installed.")).color(Color32::from_rgb(60, 170, 80)));
                     ui.label(format!("{}", exe.display()));
-                    ui.label("Program najdete v nabídce Start. Aktualizace si stahuje sám.");
-                    if ui.button("Zavřít").clicked() {
+                    ui.label(tr!("Program najdete v nabídce Start. Aktualizace si stahuje sám.", "You'll find the program in the Start menu. It downloads updates by itself."));
+                    if ui.button(tr!("Zavřít", "Close")).clicked() {
                         if self.run_after {
                             launch(exe);
                         }
@@ -329,30 +339,30 @@ impl eframe::App for App {
                     }
                 }
                 Screen::Uninstall => {
-                    ui.label("Opravdu odinstalovat? Smaže se program i jeho nastavení (seznam DLC, potvrzený freeware, vynechané složky).");
-                    ui.label("Vaše exportované ZIPy ani RailWorks se nemění.");
+                    ui.label(tr!("Opravdu odinstalovat? Smaže se program i jeho nastavení (seznam DLC, potvrzený freeware, vynechané složky).", "Really uninstall? The program and its settings (DLC list, confirmed freeware, excluded folders) will be deleted."));
+                    ui.label(tr!("Vaše exportované ZIPy ani RailWorks se nemění.", "Your exported ZIPs and RailWorks are not changed."));
                     ui.horizontal(|ui| {
-                        if ui.button("Odinstalovat").clicked() {
+                        if ui.button(tr!("Odinstalovat", "Uninstall")).clicked() {
                             next = Some(match uninstall() {
                                 Ok(()) => Screen::Uninstalled,
                                 Err(e) => Screen::Error(e),
                             });
                         }
-                        if ui.button("Zrušit").clicked() {
+                        if ui.button(tr!("Zrušit", "Cancel")).clicked() {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
                     });
                 }
                 Screen::Uninstalled => {
-                    ui.label("✔ Odinstalováno.");
-                    ui.label("Zbylé soubory se smažou po zavření tohoto okna.");
-                    if ui.button("Zavřít").clicked() {
+                    ui.label(tr!("✔ Odinstalováno.", "✔ Uninstalled."));
+                    ui.label(tr!("Zbylé soubory se smažou po zavření tohoto okna.", "The remaining files are deleted when you close this window."));
+                    if ui.button(tr!("Zavřít", "Close")).clicked() {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                 }
                 Screen::Error(e) => {
-                    ui.colored_label(Color32::from_rgb(220, 50, 40), format!("Chyba: {e}"));
-                    if ui.button("Zavřít").clicked() {
+                    ui.colored_label(Color32::from_rgb(220, 50, 40), trf!("Chyba: {e}", "Error: {e}"));
+                    if ui.button(tr!("Zavřít", "Close")).clicked() {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                 }
@@ -376,7 +386,7 @@ fn run_gui(screen: Screen) -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([520.0, 330.0])
             .with_resizable(false)
-            .with_title(format!("{APP_NAME} – instalace"))
+            .with_title(trf!("{APP_NAME} – instalace", "{APP_NAME} – setup"))
             .with_icon(window_icon::window_icon().unwrap_or_default()),
         ..Default::default()
     };
@@ -413,6 +423,7 @@ fn install_fallback_fonts(ctx: &egui::Context) {
 }
 
 fn main() -> eframe::Result<()> {
+    i18n::init(true);
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |a: &str| args.iter().any(|x| x == a);
     let dir_arg = args

@@ -165,7 +165,7 @@ fn walk_many(dirs: Vec<PathBuf>, progress: Progress, from: f32, to: f32) -> Hash
                         let n = done.fetch_add(1, Ordering::Relaxed) + 1;
                         if n % 4 == 0 || n == total {
                             progress(
-                                &format!("Indexuji složky v Assets: {n} / {total}"),
+                                &trf!("Indexuji složky v Assets: {n} / {total}", "Indexing folders in Assets: {n} / {total}"),
                                 from + (to - from) * n as f32 / total as f32,
                             );
                         }
@@ -287,9 +287,9 @@ pub fn parse_refs(
             xml::walk(&t, &mut c);
             Ok(())
         } else if data.is_empty() {
-            Err("prázdný soubor (0 bajtů) – chyba v datech trati".into())
+            Err(tr!("prázdný soubor (0 bajtů) – chyba v datech trati", "empty file (0 bytes) – error in the route data").into())
         } else {
-            Err("neznámý formát souboru (není SERZ ani XML)".into())
+            Err(tr!("neznámý formát souboru (není SERZ ani XML)", "unknown file format (neither SERZ nor XML)").into())
         }
     }
 }
@@ -1062,10 +1062,10 @@ impl Scope {
     }
     pub fn describe(&self) -> String {
         match self {
-            Scope::Route { include_scenarios: true } => "celá trať včetně vozidel ze scénářů".into(),
-            Scope::Route { include_scenarios: false } => "celá trať bez scénářů".into(),
-            Scope::Scenarios { only: None } => "jen scénáře (lokomotivy a vozy), všechny".into(),
-            Scope::Scenarios { only: Some((_, n)) } => format!("jen scénář „{n}“ (lokomotivy a vozy)"),
+            Scope::Route { include_scenarios: true } => tr!("celá trať včetně vozidel ze scénářů", "the whole route including rolling stock from scenarios").into(),
+            Scope::Route { include_scenarios: false } => tr!("celá trať bez scénářů", "the whole route without scenarios").into(),
+            Scope::Scenarios { only: None } => tr!("jen scénáře (lokomotivy a vozy), všechny", "scenarios only (locomotives and wagons), all").into(),
+            Scope::Scenarios { only: Some((_, n)) } => trf!("jen scénář „{n}“ (lokomotivy a vozy)", "scenario “{n}” only (locomotives and wagons)"),
         }
     }
 }
@@ -1140,16 +1140,16 @@ pub fn analyze_many(
                 errors.extend(e);
                 used.push(r.clone());
             }
-            Err(e) => errors.push((format!("Trať {}", r.name), e)),
+            Err(e) => errors.push((trf!("Trať {}", "Route {}", r.name), e)),
         }
     }
     if used.is_empty() {
-        return Err("Žádná z vybraných tratí nemá v tomto rozsahu co číst.".into());
+        return Err(tr!("Žádná z vybraných tratí nemá v tomto rozsahu co číst.", "None of the selected routes has anything to read in this scope.").into());
     }
     let combined = RouteInfo {
         guid: String::new(),
         dir: PathBuf::new(),
-        name: format!("Více tratí ({})", used.len()),
+        name: trf!("Více tratí ({})", "Several routes ({})", used.len()),
         official: true, // přikládání tratí řeší export pro každou trať zvlášť
     };
     let mut a = resolve_refs(rw, combined, scope.clone(), refs, total, errors, rules, wl, progress, None)?;
@@ -1164,7 +1164,7 @@ fn collect_route_refs(
     scope: &Scope,
     progress: Progress,
 ) -> Result<(RefSet, usize, Vec<(String, String)>), String> {
-    progress("Hledám soubory trati…", 0.0);
+    progress(tr!("Hledám soubory trati…", "Looking for route files…"), 0.0);
     let mut all = Vec::new();
     walk_files(&route.dir, &mut all);
     // (soubor, jeho složka relativně k trati – pro filtrování položek uvnitř .ap)
@@ -1182,9 +1182,9 @@ fn collect_route_refs(
         .collect();
     if files.is_empty() {
         return Err(if scope.scenarios_only() {
-            "Trať nemá žádné scénáře (nebo vybraný scénář nemá soubory).".into()
+            tr!("Trať nemá žádné scénáře (nebo vybraný scénář nemá soubory).", "The route has no scenarios (or the selected scenario has no files).").into()
         } else {
-            "Ve složce trati nejsou žádné čitelné soubory.".into()
+            tr!("Ve složce trati nejsou žádné čitelné soubory.", "There are no readable files in the route folder.").into()
         });
     }
 
@@ -1207,7 +1207,7 @@ fn collect_route_refs(
                         let d = done.fetch_add(1, Ordering::Relaxed) + 1;
                         if d % 50 == 0 || d == total {
                             progress(
-                                &format!("Čtu soubory trati: {d} / {total}"),
+                                &trf!("Čtu soubory trati: {d} / {total}", "Reading route files: {d} / {total}"),
                                 d as f32 / total as f32 * 0.5,
                             );
                         }
@@ -1258,9 +1258,9 @@ pub fn asset_names(rw: &Path) -> Vec<String> {
 pub fn all_folders(rw: &Path, rules: &Rules, wl: &Whitelist, progress: Progress) -> Result<Analysis, String> {
     let assets = rw.join("Assets");
     if !assets.is_dir() {
-        return Err(format!("Složka {} neexistuje.", assets.display()));
+        return Err(trf!("Složka {} neexistuje.", "The folder {} doesn't exist.", assets.display()));
     }
-    progress("Hledám složky v Assets…", 0.02);
+    progress(tr!("Hledám složky v Assets…", "Looking for folders in Assets…"), 0.02);
     let mut ctx = Ctx::new(assets, rules, wl);
     let mut pairs: Vec<(String, String)> = ctx
         .index
@@ -1278,7 +1278,7 @@ pub fn all_folders(rw: &Path, rules: &Rules, wl: &Whitelist, progress: Progress)
     let n = pairs.len().max(1);
     for (i, (p, q)) in pairs.iter().enumerate() {
         if i % 50 == 0 {
-            progress(&format!("Zpracovávám složky: {i} z {n}"), 0.9 + 0.09 * i as f32 / n as f32);
+            progress(&trf!("Zpracovávám složky: {i} z {n}", "Processing folders: {i} of {n}"), 0.9 + 0.09 * i as f32 / n as f32);
         }
         let k = ctx.ensure(p, q, true);
         ctx.products.get_mut(&k).unwrap().listed = true;
@@ -1293,7 +1293,7 @@ pub fn all_folders(rw: &Path, rules: &Rules, wl: &Whitelist, progress: Progress)
         route: RouteInfo {
             guid: String::new(),
             dir: PathBuf::new(),
-            name: "Všechny složky v Assets".into(),
+            name: tr!("Všechny složky v Assets", "All folders in Assets").into(),
             official: true,
         },
         routes: Vec::new(),
@@ -1306,7 +1306,7 @@ pub fn all_folders(rw: &Path, rules: &Rules, wl: &Whitelist, progress: Progress)
         overview: true,
     };
     a.sort();
-    progress("Přehled dokončen.", 1.0);
+    progress(tr!("Přehled dokončen.", "Overview finished."), 1.0);
     Ok(a)
 }
 
@@ -1322,7 +1322,7 @@ pub fn route_usage(
 ) -> Result<HashMap<Key, Vec<String>>, String> {
     let routes = list_routes(rw);
     if routes.is_empty() {
-        return Err("Nenašla se žádná trať.".into());
+        return Err(tr!("Nenašla se žádná trať.", "No route found.").into());
     }
     let scope = Scope::Route { include_scenarios: true };
     let n = routes.len();
@@ -1336,7 +1336,7 @@ pub fn route_usage(
         per_route.push((r.name.clone(), direct));
         all.merge(rs);
     }
-    progress("Procházím objekty všech tratí…", 0.5);
+    progress(tr!("Procházím objekty všech tratí…", "Going through the objects of all routes…"), 0.5);
     let mut ctx = Ctx::new(rw.join("Assets"), rules, wl);
     ctx.track = true;
     let direct: Vec<_> = all.map.into_values().collect();
@@ -1388,7 +1388,7 @@ pub fn route_usage(
         v.sort_by_key(|s| s.to_lowercase());
         v.dedup();
     }
-    progress("Hotovo.", 1.0);
+    progress(tr!("Hotovo.", "Done."), 1.0);
     Ok(out)
 }
 
@@ -1400,7 +1400,7 @@ fn run_queue(ctx: &mut Ctx<'_>, progress: Progress) -> usize {
         steps += 1;
         if steps % 200 == 0 {
             progress(
-                &format!("Procházím objekty a jejich soubory: {scanned} objektů (ve frontě {})", ctx.queue.len()),
+                &trf!("Procházím objekty a jejich soubory: {scanned} objektů (ve frontě {})", "Going through objects and their files: {scanned} objects ({} queued)", ctx.queue.len()),
                 0.65 + 0.33 * (steps as f32 / (steps + ctx.queue.len()) as f32),
             );
         }
@@ -1477,7 +1477,7 @@ pub fn resolve_refs(
     progress: Progress,
     from_list: Option<ListSource>,
 ) -> Result<Analysis, String> {
-    progress("Analyzuji složky v Assets…", 0.5);
+    progress(tr!("Analyzuji složky v Assets…", "Analysing folders in Assets…"), 0.5);
     let mut ctx = Ctx::new(rw.join("Assets"), rules, wl);
     let direct: Vec<_> = refs.map.into_values().collect();
     // Výpisy složek, které trať přímo používá, načteme paralelně (DLC se nečte vůbec).
@@ -1519,7 +1519,7 @@ pub fn resolve_refs(
         p.excluded = settings.is_excluded(&p.provider, &p.product);
     }
     a.sort();
-    progress("Analýza dokončena.", 1.0);
+    progress(tr!("Analýza dokončena.", "Analysis finished."), 1.0);
     Ok(a)
 }
 
