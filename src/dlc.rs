@@ -396,6 +396,12 @@ impl Rules {
             .find(|(l, _)| if l.contains('\\') { *l == full } else { *l == p })
             .map(|(_, orig)| orig.clone())
     }
+
+    /// Týká se některé pravidlo tohoto tvůrce (celého nebo jen některé jeho složky)?
+    pub fn touches_provider(&self, provider: &str) -> bool {
+        let p = lc(provider);
+        self.entries.iter().any(|(l, _)| l.split('\\').next() == Some(p.as_str()))
+    }
 }
 
 /// Složky s archivy .ap, u kterých uživatel potvrdil, že NEJDE o DLC.

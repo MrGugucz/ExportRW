@@ -48,11 +48,47 @@ pub fn fmt_size(b: u64) -> String {
     }
 }
 
-pub fn now_string() -> String {
-    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as i64;
-    let days = secs.div_euclid(86_400);
+/// Čas jako (rok, měsíc, den, hodina, minuta, sekunda) v UTC.
+pub fn utc_parts(t: SystemTime) -> (i64, i64, i64, i64, i64, i64) {
+    let secs = t.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as i64;
+    let (y, m, d) = civil(secs.div_euclid(86_400));
     let rem = secs.rem_euclid(86_400);
-    // převod dní od 1970-01-01 na datum (algoritmus H. Hinnanta)
+    (y, m, d, rem / 3600, (rem % 3600) / 60, rem % 60)
+}
+
+/// Opak `utc_parts`: datum a čas (UTC) -> SystemTime.
+pub fn from_utc_parts(y: i64, m: i64, d: i64, h: i64, mi: i64, s: i64) -> Option<SystemTime> {
+    // dny od 1970-01-01 (algoritmus H. Hinnanta)
+    let y2 = if m <= 2 { y - 1 } else { y };
+    let era = y2.div_euclid(400);
+    let yoe = y2 - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let secs = days * 86_400 + h * 3600 + mi * 60 + s;
+    (secs >= 0).then(|| UNIX_EPOCH + std::time::Duration::from_secs(secs as u64))
+}
+
+/// Datum souboru pro uživatele: „3. 5. 2025“.
+pub fn fmt_date(t: SystemTime) -> String {
+    let (y, m, d, ..) = utc_parts(t);
+    format!("{d}. {m}. {y}")
+}
+
+/// Čas změny souboru do ZIPu (bez něj by měl každý soubor datum 1. 1. 1980).
+fn zip_time(t: Option<SystemTime>) -> Option<zip::DateTime> {
+    let (y, m, d, h, mi, s) = utc_parts(t?);
+    zip::DateTime::from_date_and_time(y as u16, m as u8, d as u8, h as u8, mi as u8, s as u8).ok()
+}
+
+pub fn now_string() -> String {
+    let (y, m, d, h, mi, _) = utc_parts(SystemTime::now());
+    format!("{d}. {m}. {y} {h:02}:{mi:02} UTC")
+}
+
+/// Dny od 1970-01-01 -> (rok, měsíc, den) (algoritmus H. Hinnanta).
+fn civil(days: i64) -> (i64, i64, i64) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -63,7 +99,7 @@ pub fn now_string() -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
-    format!("{d}. {m}. {y} {:02}:{:02} UTC", rem / 3600, (rem % 3600) / 60)
+    (y, m, d)
 }
 
 pub fn sanitize(s: &str) -> String {
@@ -424,12 +460,15 @@ pub fn export(a: &Analysis, o: &ExportOptions, progress: Progress) -> Result<Exp
     let readme_name = format!("README_{}.txt", sanitize(&a.route.name));
     let mut readme_bytes = vec![0xEF, 0xBB, 0xBF];
     readme_bytes.extend_from_slice(text.as_bytes());
+    let info = info_json(a);
     if keep_folder {
         fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
         fs::write(folder.join(&readme_name), &readme_bytes).map_err(|e| format!("Zápis README selhal: {e}"))?;
+        fs::write(folder.join(INFO_FILE), &info).map_err(|e| format!("Zápis {INFO_FILE} selhal: {e}"))?;
     }
 
-    let r = pack(&jobs, &zip_path, keep_folder, &readme_name, &readme_bytes, bytes_total, progress);
+    let head: [(&str, &[u8]); 2] = [(&readme_name, &readme_bytes), (INFO_FILE, &info)];
+    let r = pack(&jobs, &zip_path, keep_folder, &head, bytes_total, progress);
     if r.is_err() {
         let _ = fs::remove_file(&zip_path);
     }
@@ -438,14 +477,37 @@ pub fn export(a: &Analysis, o: &ExportOptions, progress: Progress) -> Result<Exp
     Ok(ExportResult { folder, zip: zip_path, files, bytes: bytes_total, folder_deleted: o.delete_folder })
 }
 
+/// Popis ZIPu pro program na druhém PC (podle něj po nahrání zkontroluje správnou trať).
+pub const INFO_FILE: &str = "exportrw.json";
+
+fn info_json(a: &Analysis) -> Vec<u8> {
+    let routes: Vec<&crate::scan::RouteInfo> = if !a.routes.is_empty() {
+        a.routes.iter().collect()
+    } else if !a.route.guid.is_empty() {
+        vec![&a.route]
+    } else {
+        Vec::new()
+    };
+    let v = serde_json::json!({
+        "format": "exportrw-zip",
+        "app_version": env!("CARGO_PKG_VERSION"),
+        "created": now_string(),
+        "routes": routes.iter().map(|r| serde_json::json!({ "guid": r.guid, "name": r.name })).collect::<Vec<_>>(),
+    });
+    serde_json::to_vec_pretty(&v).unwrap_or_default()
+}
+
 /// Soubory, které už komprimované jsou – do ZIPu se jen uloží (další komprese by jen zdržela).
 fn already_compressed(rel: &str) -> bool {
     let ext = rel.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
     matches!(ext.as_str(), "ap" | "zip" | "7z" | "rar" | "png" | "jpg" | "jpeg" | "ogg" | "mp3")
 }
 
-fn zip_opts(rel: &str, size: u64) -> zip::write::SimpleFileOptions {
-    let o = zip::write::SimpleFileOptions::default().large_file(size >= 0xFFFF_FFFF);
+fn zip_opts(rel: &str, size: u64, mtime: Option<SystemTime>) -> zip::write::SimpleFileOptions {
+    let mut o = zip::write::SimpleFileOptions::default().large_file(size >= 0xFFFF_FFFF);
+    if let Some(t) = zip_time(mtime) {
+        o = o.last_modified_time(t);
+    }
     if already_compressed(rel) {
         o.compression_method(zip::CompressionMethod::Stored)
     } else {
@@ -476,8 +538,9 @@ fn prepare(rel: &str, j: &Job, keep_folder: bool) -> Result<Option<Vec<u8>>, Str
     if keep_folder {
         fs::write(&j.dst, &data).map_err(|e| format!("Zápis {} selhal: {e}", j.dst.display()))?;
     }
+    let mtime = fs::metadata(&j.src).and_then(|m| m.modified()).ok();
     let mut w = zip::ZipWriter::new(io::Cursor::new(Vec::with_capacity(data.len() / 2 + 256)));
-    w.start_file(rel, zip_opts(rel, data.len() as u64)).map_err(|e| format!("ZIP: {e}"))?;
+    w.start_file(rel, zip_opts(rel, data.len() as u64, mtime)).map_err(|e| format!("ZIP: {e}"))?;
     w.write_all(&data).map_err(|e| format!("ZIP: {e}"))?;
     Ok(Some(w.finish().map_err(|e| format!("ZIP: {e}"))?.into_inner()))
 }
@@ -488,8 +551,8 @@ fn pack(
     jobs: &[(String, Job)],
     zip_path: &Path,
     keep_folder: bool,
-    readme_name: &str,
-    readme: &[u8],
+    // soubory na začátek ZIPu (README, exportrw.json)
+    head: &[(&str, &[u8])],
     bytes_total: u64,
     progress: Progress,
 ) -> Result<(), String> {
@@ -499,8 +562,10 @@ fn pack(
 
     let zf = File::create(zip_path).map_err(|e| format!("Nelze vytvořit ZIP: {e}"))?;
     let mut zw = zip::ZipWriter::new(BufWriter::with_capacity(1 << 20, zf));
-    zw.start_file(readme_name, zip_opts(readme_name, readme.len() as u64)).map_err(|e| format!("ZIP: {e}"))?;
-    zw.write_all(readme).map_err(|e| format!("ZIP: {e}"))?;
+    for (name, data) in head {
+        zw.start_file(*name, zip_opts(name, data.len() as u64, Some(SystemTime::now()))).map_err(|e| format!("ZIP: {e}"))?;
+        zw.write_all(data).map_err(|e| format!("ZIP: {e}"))?;
+    }
 
     let n = jobs.len();
     let threads = crate::scan::io_threads().min(n.max(1));
@@ -555,7 +620,8 @@ fn pack(
                         zw.raw_copy_file(f).map_err(|e| format!("ZIP: {e}"))?;
                     }
                     None => {
-                        zw.start_file(rel.as_str(), zip_opts(rel, j.size)).map_err(|e| format!("ZIP: {e}"))?;
+                        let mtime = fs::metadata(&j.src).and_then(|m| m.modified()).ok();
+                        zw.start_file(rel.as_str(), zip_opts(rel, j.size, mtime)).map_err(|e| format!("ZIP: {e}"))?;
                         let mut src = File::open(&j.src).map_err(|e| format!("{}: {e}", j.src.display()))?;
                         io::copy(&mut src, &mut zw).map_err(|e| format!("ZIP: {e}"))?;
                     }
@@ -609,7 +675,7 @@ mod tests {
         }
         let zip_path = root.join("test.zip");
         let total = files.iter().map(|(_, d)| d.len() as u64).sum();
-        pack(&jobs, &zip_path, keep_folder, "README.txt", b"readme", total, &|_, _| {}).unwrap();
+        pack(&jobs, &zip_path, keep_folder, &[("README.txt", b"readme")], total, &|_, _| {}).unwrap();
 
         let mut ar = zip::ZipArchive::new(File::open(&zip_path).unwrap()).unwrap();
         assert_eq!(ar.len(), 4);
@@ -622,9 +688,19 @@ mod tests {
             let mut got = Vec::new();
             f.read_to_end(&mut got).unwrap();
             assert!(got == **data, "obsah {rel}");
+            assert!(f.last_modified().is_some_and(|t| t.year() > 1980), "datum {rel}");
             assert_eq!(out.join(rel).exists(), keep_folder, "kopie {rel}");
         }
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn dates_round_trip() {
+        let t = from_utc_parts(2025, 3, 1, 13, 45, 7).unwrap();
+        assert_eq!(utc_parts(t), (2025, 3, 1, 13, 45, 7));
+        assert_eq!(fmt_date(t), "1. 3. 2025");
+        let t = from_utc_parts(2024, 2, 29, 0, 0, 0).unwrap();
+        assert_eq!(utc_parts(t), (2024, 2, 29, 0, 0, 0));
     }
 
     #[test]

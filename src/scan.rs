@@ -464,6 +464,9 @@ pub struct ProductEntry {
     pub incomplete: BTreeMap<String, Vec<String>>,
     /// Položka přehledu všech složek v Assets (bez trati) – bere se jako používaná.
     pub listed: bool,
+    /// Proč se složka kopíruje, když ji trať nepoužívá přímo: složka objektu, který ji
+    /// potřebuje („Tvůrce\Složka“) -> příklady takových objektů (nanejvýš 3).
+    pub used_by: BTreeMap<String, BTreeSet<String>>,
     /// Celá složka.
     pub files: u64,
     pub bytes: u64,
@@ -495,6 +498,10 @@ impl ProductEntry {
     }
     pub fn rel(&self) -> String {
         format!("Assets\\{}\\{}", self.provider, self.product)
+    }
+    /// „Tvůrce\Složka“
+    pub fn rel_short(&self) -> String {
+        format!("{}\\{}", self.provider, self.product)
     }
     /// Počet a velikost souborů, které se zkopírují v daném režimu.
     pub fn export_size(&self, only_needed: bool) -> (u64, u64) {
@@ -595,6 +602,21 @@ struct Ctx<'a> {
     errors: Vec<(String, String)>,
     /// Předem (paralelně) načtené výpisy složek produktů.
     prefetched: HashMap<PathBuf, Vec<(PathBuf, u64)>>,
+    /// Zaznamenávat graf odkazů (kvůli zjištění, které tratě složku používají).
+    track: bool,
+    /// Uzly grafu: (složka, blueprint nebo soubor, je soubor) -> číslo uzlu.
+    nodes: HashMap<(Key, String, bool), u32>,
+    node_prod: Vec<Key>,
+    edges: Vec<Vec<u32>>,
+}
+
+/// Obsahuje archiv .ap něco pod cestou `under` (malými písmeny, s „\“ na konci)?
+/// Čte se jen seznam souborů v archivu, ne jejich obsah.
+fn ap_contains(ap: &Path, under: &str) -> bool {
+    File::open(ap)
+        .ok()
+        .and_then(|f| zip::ZipArchive::new(f).ok())
+        .is_some_and(|z| z.file_names().any(|n| norm_path(n).starts_with(under)))
 }
 
 fn list_dirs(dir: &Path) -> HashMap<String, String> {
@@ -634,6 +656,35 @@ impl<'a> Ctx<'a> {
             queue: VecDeque::new(),
             errors: Vec::new(),
             prefetched: HashMap::new(),
+            track: false,
+            nodes: HashMap::new(),
+            node_prod: Vec::new(),
+            edges: Vec::new(),
+        }
+    }
+
+    fn node(&mut self, k: &Key, s: &str, file: bool) -> u32 {
+        let id = (k.clone(), s.to_string(), file);
+        if let Some(&n) = self.nodes.get(&id) {
+            return n;
+        }
+        let n = self.node_prod.len() as u32;
+        self.nodes.insert(id, n);
+        self.node_prod.push(k.clone());
+        self.edges.push(Vec::new());
+        n
+    }
+
+    /// Zapíše, že složku `k2` potřebuje objekt `origin` (z jiné složky).
+    fn note_use(&mut self, k2: &Key, origin: &Origin) {
+        if *k2 == origin.0 {
+            return;
+        }
+        let name = self.products[&origin.0].rel_short();
+        let e = self.products.get_mut(k2).unwrap();
+        let set = e.used_by.entry(name).or_default();
+        if set.len() < 3 {
+            set.insert(origin.1.clone());
         }
     }
 
@@ -715,9 +766,19 @@ impl<'a> Ctx<'a> {
             needed: BTreeMap::new(),
             incomplete: BTreeMap::new(),
             listed: false,
+            used_by: BTreeMap::new(),
         };
         if e.known_dlc.is_some() {
-            // DLC se vůbec neprochází ani nečte.
+            // DLC se vůbec neprochází ani nečte. Jen se zjistí, jestli je nainstalované
+            // (může ležet i v archivu .ap tvůrce) – kvůli přehledu „DLC, které nemáte“.
+            if dir.is_none() {
+                if let Some(pd) = &prov_dir {
+                    let under = format!("{}\\", k.1);
+                    if let Some(ap) = ap_files_in(pd).into_iter().find(|ap| ap_contains(ap, &under)) {
+                        e.provider_aps.push(ap);
+                    }
+                }
+            }
             return e;
         }
         if let Some(d) = &dir {
@@ -885,7 +946,8 @@ impl<'a> Ctx<'a> {
     }
 
     /// Zpracuje obsah souboru: odkazy na blueprinty + cesty k dalším souborům.
-    fn process(&mut self, k: &Key, base_dir: &str, data: &[u8], label: &str, report: bool, origin: &Origin) {
+    #[allow(clippy::too_many_arguments)]
+    fn process(&mut self, k: &Key, base_dir: &str, data: &[u8], label: &str, report: bool, origin: &Origin, cur: Option<u32>) {
         let (prov, prod) = {
             let e = &self.products[k];
             (e.provider.clone(), e.product.clone())
@@ -899,6 +961,13 @@ impl<'a> Ctx<'a> {
         }
         for (_, (p2, q2, bps2)) in local.map {
             let k2 = self.ensure(&p2, &q2, false);
+            self.note_use(&k2, origin);
+            if let Some(c) = cur {
+                for b in &bps2 {
+                    let n = self.node(&k2, b, false);
+                    self.edges[c as usize].push(n);
+                }
+            }
             let e2 = self.products.get_mut(&k2).unwrap();
             for b in bps2 {
                 if e2.blueprints.insert(b.clone()) {
@@ -917,6 +986,11 @@ impl<'a> Ctx<'a> {
                 }
             }
             for (k2, rel2) in hits {
+                self.note_use(&k2, origin);
+                if let Some(c) = cur {
+                    let n = self.node(&k2, &rel2, true);
+                    self.edges[c as usize].push(n);
+                }
                 self.mark_needed(&k2, &rel2);
                 let (_, ext) = split_ext(&rel2);
                 if PARSEABLE.contains(&ext) && self.parsed.insert((k2.clone(), rel2.clone())) {
@@ -1238,22 +1312,34 @@ pub fn all_folders(rw: &Path, rules: &Rules, wl: &Whitelist, progress: Progress)
 
 /// Fáze 2: najde složky v Assets, projde objekty i jejich závislosti a soubory.
 #[allow(clippy::too_many_arguments)]
-pub fn resolve_refs(
+/// Které nainstalované tratě (i se scénáři) používají jednotlivé složky v Assets – přímo
+/// nebo jako závislost jiného objektu. Klíč = `key(tvůrce, složka)`, hodnota = názvy tratí.
+pub fn route_usage(
     rw: &Path,
-    route: RouteInfo,
-    scope: Scope,
-    refs: RefSet,
-    total: usize,
-    mut errors: Vec<(String, String)>,
     rules: &Rules,
     wl: &Whitelist,
     progress: Progress,
-    from_list: Option<ListSource>,
-) -> Result<Analysis, String> {
-    progress("Analyzuji složky v Assets…", 0.5);
+) -> Result<HashMap<Key, Vec<String>>, String> {
+    let routes = list_routes(rw);
+    if routes.is_empty() {
+        return Err("Nenašla se žádná trať.".into());
+    }
+    let scope = Scope::Route { include_scenarios: true };
+    let n = routes.len();
+    // přímé odkazy každé trati zvlášť (kvůli přiřazení), dohromady pro jeden průchod objekty
+    let mut per_route: Vec<(String, Vec<(Key, Vec<String>)>)> = Vec::new();
+    let mut all = RefSet::default();
+    for (i, r) in routes.iter().enumerate() {
+        let sub = |m: &str, f: f32| progress(&format!("[{}/{n}] {}: {m}", i + 1, r.name), (i as f32 + f * 2.0) / n as f32 * 0.5);
+        let Ok((rs, _, _)) = collect_route_refs(r, &scope, &sub) else { continue };
+        let direct = rs.map.values().map(|(p, q, bps)| (key(p, q), bps.iter().cloned().collect())).collect();
+        per_route.push((r.name.clone(), direct));
+        all.merge(rs);
+    }
+    progress("Procházím objekty všech tratí…", 0.5);
     let mut ctx = Ctx::new(rw.join("Assets"), rules, wl);
-    let direct: Vec<_> = refs.map.into_values().collect();
-    // Výpisy složek, které trať přímo používá, načteme paralelně (DLC se nečte vůbec).
+    ctx.track = true;
+    let direct: Vec<_> = all.map.into_values().collect();
     let dirs: Vec<PathBuf> = direct
         .iter()
         .filter(|(p, q, _)| rules.matches(p, q).is_none())
@@ -1271,7 +1357,43 @@ pub fn resolve_refs(
             }
         }
     }
+    run_queue(&mut ctx, progress);
 
+    // pro každou trať: všechny složky dosažitelné z jejích objektů
+    let mut out: HashMap<Key, Vec<String>> = HashMap::new();
+    for (name, direct) in per_route {
+        let mut prods: HashSet<Key> = HashSet::new();
+        let mut seen = vec![false; ctx.node_prod.len()];
+        let mut stack: Vec<u32> = Vec::new();
+        for (k, bps) in &direct {
+            prods.insert(k.clone());
+            for b in bps {
+                if let Some(&id) = ctx.nodes.get(&(k.clone(), b.clone(), false)) {
+                    stack.push(id);
+                }
+            }
+        }
+        while let Some(id) = stack.pop() {
+            if std::mem::replace(&mut seen[id as usize], true) {
+                continue;
+            }
+            prods.insert(ctx.node_prod[id as usize].clone());
+            stack.extend(ctx.edges[id as usize].iter().filter(|c| !seen[**c as usize]));
+        }
+        for k in prods {
+            out.entry(k).or_default().push(name.clone());
+        }
+    }
+    for v in out.values_mut() {
+        v.sort_by_key(|s| s.to_lowercase());
+        v.dedup();
+    }
+    progress("Hotovo.", 1.0);
+    Ok(out)
+}
+
+/// Projde frontu objektů a souborů (i jejich závislostí). Vrátí počet přečtených objektů.
+fn run_queue(ctx: &mut Ctx<'_>, progress: Progress) -> usize {
     let mut scanned = 0usize;
     let mut steps = 0usize;
     while let Some(item) = ctx.queue.pop_front() {
@@ -1316,7 +1438,8 @@ pub fn resolve_refs(
                     None => parent_of(&bp).to_string(),
                 };
                 let origin = (k.clone(), bp.clone());
-                ctx.process(&k, &base, &data, &bp, true, &origin);
+                let cur = if ctx.track { Some(ctx.node(&k, &bp, false)) } else { None };
+                ctx.process(&k, &base, &data, &bp, true, &origin, cur);
             }
             Item::File(k, rel, origin) => {
                 if !ctx.usable(&k) {
@@ -1334,10 +1457,49 @@ pub fn resolve_refs(
                     continue;
                 }
                 let base = parent_of(&rel).to_string();
-                ctx.process(&k, &base, &data, &rel, false, &origin);
+                let cur = if ctx.track { Some(ctx.node(&k, &rel, true)) } else { None };
+                ctx.process(&k, &base, &data, &rel, false, &origin, cur);
             }
         }
     }
+    scanned
+}
+
+pub fn resolve_refs(
+    rw: &Path,
+    route: RouteInfo,
+    scope: Scope,
+    refs: RefSet,
+    total: usize,
+    mut errors: Vec<(String, String)>,
+    rules: &Rules,
+    wl: &Whitelist,
+    progress: Progress,
+    from_list: Option<ListSource>,
+) -> Result<Analysis, String> {
+    progress("Analyzuji složky v Assets…", 0.5);
+    let mut ctx = Ctx::new(rw.join("Assets"), rules, wl);
+    let direct: Vec<_> = refs.map.into_values().collect();
+    // Výpisy složek, které trať přímo používá, načteme paralelně (DLC se nečte vůbec).
+    let dirs: Vec<PathBuf> = direct
+        .iter()
+        .filter(|(p, q, _)| rules.matches(p, q).is_none())
+        .filter_map(|(p, q, _)| ctx.product_dir(p, q))
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    ctx.prefetched = walk_many(dirs, progress, 0.5, 0.65);
+    for (p, q, bps) in direct {
+        let k = ctx.ensure(&p, &q, true);
+        let e = ctx.products.get_mut(&k).unwrap();
+        for bp in bps {
+            if e.blueprints.insert(bp.clone()) {
+                ctx.queue.push_back(Item::Bp(k.clone(), bp));
+            }
+        }
+    }
+
+    let scanned = run_queue(&mut ctx, progress);
 
     errors.extend(ctx.errors);
     let mut a = Analysis {
