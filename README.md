@@ -111,6 +111,10 @@ Nastavení se mění v aplikaci tlačítkem **⚙ Nastavení** (vpravo nahoře):
   Složky, které od něj přesto chcete, v tabulce zaškrtněte (výjimek může být libovolně).
 - **Potvrzený freeware** – složky s archivy `.ap`, které jste potvrdili, že nejsou DLC.
 
+Do polí stačí napsat začátek názvu (např. `kal`) – našeptávač nabídne tvůrce a složky z vašeho Assets,
+vybírá se šipkami a Tabem nebo kliknutím. Tlačítko **📂 Všechny složky v Assets** ukáže všechny objekty
+na PC bez ohledu na trať, takže vynechání a výjimky jde nastavit dopředu.
+
 | Soubor | Obsah |
 |--------|-------|
 | `nastaveni.dat` | Nastavení výše, uložené zašifrovaně – mění se jen v aplikaci. Ruční úprava se pozná a takové nastavení se nepoužije (zabudované DLC platí vždy). |

@@ -6,6 +6,9 @@
 //! --silent [--dir <složka>]   tichá instalace
 //! --uninstall                 odinstalace (spouští ji Windows z „Aplikace“)
 
+#[path = "../../src/window_icon.rs"]
+mod window_icon;
+
 use eframe::egui::{self, Color32, RichText};
 use std::fs;
 use std::os::windows::process::CommandExt;
@@ -373,7 +376,8 @@ fn run_gui(screen: Screen) -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([520.0, 330.0])
             .with_resizable(false)
-            .with_title(format!("{APP_NAME} – instalace")),
+            .with_title(format!("{APP_NAME} – instalace"))
+            .with_icon(window_icon::window_icon().unwrap_or_default()),
         ..Default::default()
     };
     eframe::run_native(

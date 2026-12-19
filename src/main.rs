@@ -7,6 +7,7 @@ mod list;
 mod scan;
 mod serz;
 mod update;
+mod window_icon;
 mod xml;
 
 use eframe::egui::{self, Color32, RichText};
@@ -77,6 +78,11 @@ struct App {
     new_excl_err: Option<String>,
     /// Informace dole v okně (např. že je potřeba znovu spustit analýzu).
     notice: Option<String>,
+    /// Názvy tvůrců a složek z Assets pro našeptávač (a pro jejich zápis s velkými písmeny),
+    /// načtené pro složku RailWorks `asset_names_for`.
+    asset_names: Vec<String>,
+    asset_map: std::collections::HashMap<String, String>,
+    asset_names_for: String,
     /// rozbalené řádky tabulky (Assets\Poskytovatel\Produkt malými písmeny)
     expanded: HashSet<String>,
     /// naměřená výška ovládání pod tabulkou výsledků
@@ -137,6 +143,9 @@ impl App {
             new_excl: String::new(),
             new_excl_err: None,
             notice: None,
+            asset_names: Vec::new(),
+            asset_map: Default::default(),
+            asset_names_for: String::new(),
             expanded: HashSet::new(),
             below_h: 140.0,
             table_filter: String::new(),
@@ -352,6 +361,45 @@ impl App {
             let _ = tx.send(Msg::Analysis(r));
             ctx2.request_repaint();
         });
+    }
+
+    /// Přehled všech složek v Assets (bez trati) – pro nastavení, co se kopíruje.
+    fn start_overview(&mut self, ctx: &egui::Context) {
+        let rw = PathBuf::from(&self.rw_path);
+        self.rules = self.settings.rules();
+        let rules = self.rules.clone();
+        let wl = self.settings.freeware_list();
+        let tx = self.tx.clone();
+        let prog = self.progress_fn(ctx);
+        let ctx2 = ctx.clone();
+        self.busy = true;
+        self.analysis = None;
+        self.notice = None;
+        self.last_export = None;
+        self.last_batch = None;
+        self.list_saved = None;
+        self.error = None;
+        self.progress = ("Hledám složky v Assets…".into(), 0.0);
+        std::thread::spawn(move || {
+            let r = scan::all_folders(&rw, &rules, &wl, &prog);
+            let _ = tx.send(Msg::Analysis(r));
+            ctx2.request_repaint();
+        });
+    }
+
+    /// Načte názvy složek z Assets pro našeptávač (jen když se změnila složka RailWorks).
+    fn ensure_asset_names(&mut self) {
+        if self.asset_names_for == self.rw_path {
+            return;
+        }
+        self.asset_names = scan::asset_names(&PathBuf::from(&self.rw_path));
+        self.asset_map = self.asset_names.iter().map(|n| (n.to_lowercase(), n.clone())).collect();
+        self.asset_names_for = self.rw_path.clone();
+    }
+
+    /// Zápis „tvůrce\složka“ tak, jak je v Assets (nastavení se ukládá malými písmeny).
+    fn pretty(&self, lc: &str) -> String {
+        self.asset_map.get(lc).cloned().unwrap_or_else(|| lc.to_string())
     }
 
     fn start_analysis(&mut self, ctx: &egui::Context) {
@@ -612,6 +660,9 @@ impl App {
     /// Okno „Nastavení“: vlastní DLC, vynechaní tvůrci (s výjimkami), vynechané složky,
     /// potvrzený freeware. Ukládá se zašifrovaně do nastaveni.dat.
     fn settings_window(&mut self, ctx: &egui::Context) {
+        if self.show_settings {
+            self.ensure_asset_names();
+        }
         let red = Color32::from_rgb(220, 60, 40);
         let mut open = self.show_settings;
         let (mut dlc_changed, mut other_changed) = (false, false);
@@ -627,13 +678,14 @@ impl App {
                     ui.label(
                         RichText::new(format!("Vždy blokováno (nejde vypnout): {}.", dlc::BUILTIN.join(", "))).weak(),
                     );
-                    ui.horizontal(|ui| {
-                        let r = ui.add(
-                            egui::TextEdit::singleline(&mut self.new_dlc)
-                                .hint_text("Tvůrce nebo Tvůrce\\Složka")
-                                .desired_width(280.0),
+                    ui.horizontal_top(|ui| {
+                        let enter = autocomplete_field(
+                            ui,
+                            "dlc_add",
+                            &mut self.new_dlc,
+                            "Tvůrce nebo Tvůrce\\Složka",
+                            &self.asset_names,
                         );
-                        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         if ui.button("Přidat do DLC").clicked() || enter {
                             match self.settings.add_dlc(&self.new_dlc) {
                                 Ok(()) => {
@@ -676,13 +728,14 @@ impl App {
                         )
                         .weak(),
                     );
-                    ui.horizontal(|ui| {
-                        let r = ui.add(
-                            egui::TextEdit::singleline(&mut self.new_excl)
-                                .hint_text("Tvůrce nebo Tvůrce\\Složka")
-                                .desired_width(280.0),
+                    ui.horizontal_top(|ui| {
+                        let enter = autocomplete_field(
+                            ui,
+                            "excl_add",
+                            &mut self.new_excl,
+                            "Tvůrce nebo Tvůrce\\Složka",
+                            &self.asset_names,
                         );
-                        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         if ui.button("Vynechat").clicked() || enter {
                             match self.settings.add_exclusion(&self.new_excl) {
                                 Ok(()) => {
@@ -712,7 +765,7 @@ impl App {
                             if ui.small_button("✖").on_hover_text("Zase kopírovat celého tvůrce").clicked() {
                                 act = Some(Act::Creator(c.clone()));
                             }
-                            ui.label(format!("{c}   (celý tvůrce)"));
+                            ui.label(format!("{}   (celý tvůrce)", self.pretty(c)));
                         });
                         let prefix = format!("{c}\\");
                         for a in self.settings.allowed.iter().filter(|a| a.starts_with(&prefix)) {
@@ -721,7 +774,10 @@ impl App {
                                 if ui.small_button("✖").on_hover_text("Zrušit výjimku – složka se nebude kopírovat").clicked() {
                                     act = Some(Act::Exception(a.clone()));
                                 }
-                                ui.label(RichText::new(format!("✔ výjimka: {a}")).color(Color32::from_rgb(60, 170, 80)));
+                                ui.label(
+                                    RichText::new(format!("✔ výjimka: {}", self.pretty(a)))
+                                        .color(Color32::from_rgb(60, 170, 80)),
+                                );
                             });
                         }
                     }
@@ -730,7 +786,7 @@ impl App {
                             if ui.small_button("✖").on_hover_text("Zase kopírovat tuto složku").clicked() {
                                 act = Some(Act::Folder(f.clone()));
                             }
-                            ui.label(f);
+                            ui.label(self.pretty(f));
                         });
                     }
 
@@ -746,7 +802,7 @@ impl App {
                             if ui.small_button("✖").on_hover_text("Zrušit potvrzení – složka se zase bude brát jako možné DLC").clicked() {
                                 act = Some(Act::Freeware(f.clone()));
                             }
-                            ui.label(f);
+                            ui.label(self.pretty(f));
                         });
                     }
                     if let Some(a) = act {
@@ -944,6 +1000,18 @@ impl App {
                     {
                         self.start_import(ctx);
                     }
+                    ui.add_space(20.0);
+                    if ui
+                        .button(RichText::new("📂 Všechny složky v Assets").size(15.0))
+                        .on_hover_text(
+                            "Načte všechny objekty, které máte v RailWorks, bez ohledu na trať. Hodí se k \
+                             nastavení, co se nemá kopírovat: vynechání celých tvůrců (pravým tlačítkem na \
+                             složku), výjimky a potvrzení freewaru.",
+                        )
+                        .clicked()
+                    {
+                        self.start_overview(ctx);
+                    }
                 });
             });
 
@@ -967,12 +1035,31 @@ impl App {
                         .color(Color32::from_rgb(70, 140, 230))
                         .strong(),
                     );
+                } else if a.overview {
+                    ui.label(
+                        RichText::new(
+                            "📂 Všechny složky v Assets – tady jen nastavíte, co se má kopírovat. Zaškrtávátko \
+                             vlevo = kopírovat složku, pravé tlačítko na název = vynechat celého tvůrce.",
+                        )
+                        .color(Color32::from_rgb(70, 140, 230))
+                        .strong(),
+                    );
                 } else if a.scope.scenarios_only() {
                     ui.label(RichText::new(format!("Rozsah: {}", a.scope.describe())).strong());
                 }
                 let count = |st: Status| a.products.iter().filter(|p| p.status() == st).count();
                 let copy_bytes: u64 =
                     a.products.iter().filter(|p| p.status() == Status::Copy).map(|p| p.export_size(self.only_needed).1).sum();
+                if a.overview {
+                    ui.label(format!(
+                        "Složek v Assets: {}.  Kopírovalo by se: {}.  Vynecháno vámi: {}.  DLC: {}.  Podezření na DLC: {}.",
+                        a.products.len(),
+                        count(Status::Copy),
+                        count(Status::Excluded),
+                        count(Status::KnownDlc),
+                        count(Status::SuspectedDlc)
+                    ));
+                } else {
                 ui.label(format!(
                     "Přečteno {} souborů trati a {} objektů.  Ke kopírování: {} složek ({}).  Vynecháno vámi: {}.  DLC: {}.  Podezření na DLC: {}.  Chybí: {}.",
                     a.route_files_scanned,
@@ -984,6 +1071,7 @@ impl App {
                     count(Status::SuspectedDlc),
                     count(Status::NotInstalled)
                 ));
+                }
                 // filtr a hledání v tabulce
                 ui.horizontal(|ui| {
                     ui.label("Hledat:");
@@ -1115,29 +1203,41 @@ impl App {
                                     }
                                 });
                                 cell(ui, w[3], |ui| {
-                                    ui.label(p.blueprints.len().to_string());
+                                    if p.listed {
+                                        ui.weak("–");
+                                    } else {
+                                        ui.label(p.blueprints.len().to_string());
+                                    }
                                 });
                                 cell(ui, w[4], |ui| {
-                                    if p.installed() && p.known_dlc.is_none() && !p.blueprints.is_empty() {
+                                    if p.installed() && p.known_dlc.is_none() && (!p.blueprints.is_empty() || p.listed) {
                                         ui.label(fmt_size(p.export_size(self.only_needed).1));
                                     }
                                 });
                                 cell(ui, w[5], |ui| {
+                                    let creator_out = self.settings.creator_excluded(&p.provider);
                                     if p.status() == Status::Unused {
                                         trunc_label(ui, "jen zmíněno, žádný objekt se nepoužívá");
+                                    } else if p.known_dlc.is_none() && p.excluded && creator_out {
+                                        // zaškrtnutí vlevo udělá výjimku – potvrzení freewaru se tu neukazuje,
+                                        // aby se nepletlo s výjimkou
+                                        trunc_label(ui, format!("vynechán celý tvůrce {} – zaškrtnutím přidáte výjimku", p.provider));
+                                    } else if p.known_dlc.is_none() && p.excluded {
+                                        trunc_label(ui, "vynecháno – zaškrtnutím vlevo zase kopírovat");
                                     } else if p.has_ap && p.known_dlc.is_none() {
                                         let mut c = p.confirmed_free;
-                                        if ui.checkbox(&mut c, "potvrzuji, že to NENÍ DLC").changed() {
+                                        let label = if creator_out {
+                                            "výjimka – potvrzuji, že to NENÍ DLC"
+                                        } else {
+                                            "potvrzuji, že to NENÍ DLC"
+                                        };
+                                        if ui.checkbox(&mut c, label).changed() {
                                             toggles.push((i, c));
                                         }
                                     } else if let Some(r) = &p.known_dlc {
                                         trunc_label(ui, format!("pravidlo „{r}“"));
-                                    } else if self.settings.creator_excluded(&p.provider) {
-                                        if p.excluded {
-                                            trunc_label(ui, format!("vynechán celý tvůrce {}", p.provider));
-                                        } else {
-                                            trunc_label(ui, "výjimka – tvůrce je vynechán");
-                                        }
+                                    } else if creator_out {
+                                        trunc_label(ui, "výjimka – tvůrce je vynechán");
                                     } else if !p.direct {
                                         trunc_label(ui, "závislost jiného objektu");
                                     } else if !p.missing.is_empty() || !p.incomplete.is_empty() {
@@ -1161,6 +1261,15 @@ impl App {
 
                 let table_end = ui.cursor().top();
                 ui.separator();
+                if a.overview {
+                    ui.label(
+                        RichText::new(
+                            "Export se dělá z konkrétní trati – nastavení odsud (vynechané složky a tvůrci, \
+                             freeware) se při něm použije samo.",
+                        )
+                        .weak(),
+                    );
+                } else {
                 ui.add_enabled_ui(!self.busy, |ui| {
                     ui.horizontal(|ui| {
                         ui.label("Výstupní složka:");
@@ -1254,6 +1363,7 @@ impl App {
                         ui.colored_label(Color32::from_rgb(60, 170, 80), m);
                     }
                 });
+                }
                 measured_below = Some(ui.cursor().top() - table_end);
             }
             // výška ovládání pod tabulkou – podle ní se v dalším snímku spočítá výška tabulky
@@ -1391,6 +1501,110 @@ impl View {
     }
 }
 
+/// Textové pole s našeptávačem názvů z Assets. Píše se kus názvu (např. „kal“), pod polem
+/// se ukážou shody; šipkami se vybírá, Tab nebo Enter (s vybraným návrhem) nebo kliknutí
+/// návrh doplní. Vrací true, když uživatel zadání potvrdil Enterem (bez vybraného návrhu).
+fn autocomplete_field(ui: &mut egui::Ui, id: &str, text: &mut String, hint: &str, cands: &[String]) -> bool {
+    use egui::{Key, Modifiers};
+    let id = ui.make_persistent_id(id);
+    let te_id = id.with("text");
+    let rect_id = id.with("rect");
+    let focused = ui.memory(|m| m.has_focus(te_id));
+    // seznam zůstane i při najetí myší (kliknutí na návrh pole na chvíli odebere fokus)
+    let last_rect: Option<egui::Rect> = ui.data(|d| d.get_temp(rect_id));
+    let over_list = last_rect.is_some_and(|r| ui.rect_contains_pointer(r));
+    let matches = suggest(text, cands);
+    let show = (focused || over_list) && !matches.is_empty();
+    let mut sel: Option<usize> = ui.data(|d| d.get_temp(id)).unwrap_or(None).filter(|s: &usize| *s < matches.len());
+    let mut accept: Option<String> = None;
+    if focused && show {
+        let (down, up, tab) = ui.input_mut(|i| {
+            (
+                i.consume_key(Modifiers::NONE, Key::ArrowDown),
+                i.consume_key(Modifiers::NONE, Key::ArrowUp),
+                i.consume_key(Modifiers::NONE, Key::Tab),
+            )
+        });
+        if down {
+            sel = Some(sel.map_or(0, |s| (s + 1).min(matches.len() - 1)));
+        }
+        if up {
+            sel = sel.and_then(|s| s.checked_sub(1));
+        }
+        if tab {
+            accept = Some(matches[sel.unwrap_or(0)].clone());
+        }
+        if let Some(s) = sel {
+            if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
+                accept = Some(matches[s].clone());
+            }
+        }
+    }
+    let mut submit = false;
+    ui.vertical(|ui| {
+        let r = ui.add(egui::TextEdit::singleline(text).id(te_id).hint_text(hint).desired_width(300.0));
+        if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && accept.is_none() {
+            submit = true;
+        }
+        if show && accept.is_none() {
+            let fr = egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_width(300.0);
+                for (i, m) in matches.iter().enumerate() {
+                    if ui.selectable_label(sel == Some(i), m.as_str()).clicked() {
+                        accept = Some(m.clone());
+                    }
+                }
+                ui.weak("↑↓ vybrat · Tab / Enter doplnit");
+            });
+            ui.data_mut(|d| d.insert_temp(rect_id, fr.response.rect));
+        } else {
+            ui.data_mut(|d| d.remove::<egui::Rect>(rect_id));
+        }
+    });
+    if let Some(a) = accept {
+        *text = a;
+        sel = None;
+        submit = false;
+        // fokus zpět do pole a kurzor na konec
+        ui.memory_mut(|m| m.request_focus(te_id));
+        if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), te_id) {
+            let end = egui::text::CCursor::new(text.chars().count());
+            st.cursor.set_char_range(Some(egui::text::CCursorRange::one(end)));
+            st.store(ui.ctx(), te_id);
+        }
+    }
+    ui.data_mut(|d| d.insert_temp(id, sel));
+    submit
+}
+
+/// Až 8 návrhů pro našeptávač: nejdřív názvy, které zadáním začínají (celé nebo část za „\“),
+/// pak ty, které ho obsahují; kratší dřív. Přesná shoda se nenabízí.
+fn suggest(text: &str, cands: &[String]) -> Vec<String> {
+    let q = text.trim().replace('/', "\\").to_lowercase();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let mut scored: Vec<(u8, &String)> = cands
+        .iter()
+        .filter_map(|c| {
+            let l = c.to_lowercase();
+            if l == q {
+                None
+            } else if l.starts_with(&q) {
+                Some((0, c))
+            } else if l.split('\\').any(|part| part.starts_with(&q)) {
+                Some((1, c))
+            } else if l.contains(&q) {
+                Some((2, c))
+            } else {
+                None
+            }
+        })
+        .collect();
+    scored.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.len().cmp(&b.1.len())).then(a.1.to_lowercase().cmp(&b.1.to_lowercase())));
+    scored.into_iter().take(8).map(|(_, c)| c.clone()).collect()
+}
+
 /// Šířky sloupců tabulky výsledků: rozbalit+kopírovat, stav, složka, objektů, velikost, poznámka.
 const COL_FIXED: [f32; 5] = [70.0, 130.0, 62.0, 82.0, 230.0];
 const COL_GAP: f32 = 8.0;
@@ -1517,13 +1731,14 @@ fn run_cli(raw: &[String]) -> i32 {
     println!("{}\n", export::WARNING);
     let mut pos: Vec<&String> = Vec::new();
     let (mut full, mut scen_only, mut scen, mut save_to, mut list_in) = (false, false, None, None, None);
-    let (mut split, mut list_files) = (false, false);
+    let (mut split, mut list_files, mut all_folders) = (false, false, false);
     let mut it = raw.iter();
     while let Some(x) = it.next() {
         match x.as_str() {
             "--cele" => full = true,
             "--zvlast" => split = true,
             "--soubory" => list_files = true,
+            "--vsechny-slozky" => all_folders = true,
             "--jen-scenare" => scen_only = true,
             "--scenar" => scen = it.next().cloned(),
             "--ulozit-seznam" => save_to = it.next().cloned(),
@@ -1537,7 +1752,9 @@ fn run_cli(raw: &[String]) -> i32 {
     let t0 = std::time::Instant::now();
     // s časem od začátku – pro měření jednotlivých fází
     let prog = |m: &str, _f: f32| eprintln!("{:>8.2}s  {m}", t0.elapsed().as_secs_f32());
-    let (r, out) = if let Some(lp) = list_in {
+    let (r, out) = if all_folders {
+        (scan::all_folders(&rw, &rules, &wl, &prog), None)
+    } else if let Some(lp) = list_in {
         // více seznamů oddělených čárkou
         let mut lists = Vec::new();
         for p in lp.split(',') {
@@ -1717,7 +1934,8 @@ fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1000.0, 720.0])
             .with_min_inner_size([880.0, 600.0])
-            .with_title("ExportRW – export objektů z trati"),
+            .with_title("ExportRW – export objektů z trati")
+            .with_icon(window_icon::window_icon().unwrap_or_default()),
         ..Default::default()
     };
     eframe::run_native(
@@ -1733,6 +1951,21 @@ fn main() -> eframe::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn suggestions_rank_prefix_first() {
+        let c: Vec<String> = ["CS_addon", "CS_addon\\Kal000px", "Kal000px", "Kal000px\\498_0pack01", "Sasule\\Clutter", "Kuju"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let s = suggest("kal", &c);
+        assert_eq!(s[0], "Kal000px", "začátek celého názvu má přednost");
+        assert!(s.contains(&"CS_addon\\Kal000px".to_string()), "shoda za „\\“ se nabízí taky");
+        assert!(!s.contains(&"Kuju".to_string()));
+        assert_eq!(suggest("cs_addon/kal", &c), vec!["CS_addon\\Kal000px".to_string()]);
+        assert!(suggest("", &c).is_empty());
+        assert!(suggest("kuju", &c).is_empty(), "přesná shoda se nenabízí");
+    }
 
     #[test]
     fn out_dir_is_remembered() {

@@ -462,6 +462,8 @@ pub struct ProductEntry {
     /// Objekty, které na disku jsou, ale chybí jim soubor, na který odkazují
     /// (textura modelu nebo průřezu, geometrie): blueprint -> chybějící odkazy.
     pub incomplete: BTreeMap<String, Vec<String>>,
+    /// Položka přehledu všech složek v Assets (bez trati) – bere se jako používaná.
+    pub listed: bool,
     /// Celá složka.
     pub files: u64,
     pub bytes: u64,
@@ -478,9 +480,9 @@ impl ProductEntry {
             Status::KnownDlc
         } else if !self.installed() {
             Status::NotInstalled
-        } else if self.blueprints.is_empty() {
+        } else if self.blueprints.is_empty() && !self.listed {
             Status::Unused
-        } else if self.missing.len() == self.blueprints.len() && self.needed.is_empty() && !self.has_ap {
+        } else if !self.listed && self.missing.len() == self.blueprints.len() && self.needed.is_empty() && !self.has_ap {
             // složka existuje, ale žádný z použitých objektů v ní není
             Status::NotInstalled
         } else if self.excluded {
@@ -526,6 +528,8 @@ pub struct Analysis {
     pub parse_errors: Vec<(String, String)>,
     /// Some = analýza podle importovaného seznamu chybějících objektů (doplnění pro jiné PC).
     pub from_list: Option<ListSource>,
+    /// Přehled všech složek v Assets (bez trati) – jen pro nastavení, co se kopíruje.
+    pub overview: bool,
 }
 
 impl Analysis {
@@ -708,6 +712,7 @@ impl<'a> Ctx<'a> {
             bytes: 0,
             needed: BTreeMap::new(),
             incomplete: BTreeMap::new(),
+            listed: false,
         };
         if e.known_dlc.is_some() {
             // DLC se vůbec neprochází ani nečte.
@@ -1157,6 +1162,78 @@ pub struct ListSource {
     pub lists: usize,
 }
 
+/// Názvy pro našeptávač: tvůrci („Kal000px“) a jejich složky („CS_addon\Kal000px“),
+/// jak jsou zapsané v Assets. Čte se jen výpis dvou úrovní složek, je to rychlé.
+pub fn asset_names(rw: &Path) -> Vec<String> {
+    let assets = rw.join("Assets");
+    let mut out = Vec::new();
+    for (_, p) in list_dirs(&assets) {
+        for (_, q) in list_dirs(&assets.join(&p)) {
+            out.push(format!("{p}\\{q}"));
+        }
+        out.push(p);
+    }
+    out.sort_by_key(|s| s.to_lowercase());
+    out
+}
+
+/// Přehled všech složek Assets\Tvůrce\Složka na tomto PC (bez trati): stav DLC, archivy .ap,
+/// vynechání a velikost. Slouží k nastavení, co se má kopírovat (vynechání tvůrců apod.).
+pub fn all_folders(rw: &Path, rules: &Rules, wl: &Whitelist, progress: Progress) -> Result<Analysis, String> {
+    let assets = rw.join("Assets");
+    if !assets.is_dir() {
+        return Err(format!("Složka {} neexistuje.", assets.display()));
+    }
+    progress("Hledám složky v Assets…", 0.02);
+    let mut ctx = Ctx::new(assets, rules, wl);
+    let mut pairs: Vec<(String, String)> = ctx
+        .index
+        .values()
+        .flat_map(|(pa, prods)| prods.values().map(move |qa| (pa.clone(), qa.clone())))
+        .collect();
+    pairs.sort_by_key(|(p, q)| (p.to_lowercase(), q.to_lowercase()));
+    // DLC se nečte vůbec; ostatní složky se vypíšou paralelně
+    let dirs: Vec<PathBuf> = pairs
+        .iter()
+        .filter(|(p, q)| rules.matches(p, q).is_none())
+        .filter_map(|(p, q)| ctx.product_dir(p, q))
+        .collect();
+    ctx.prefetched = walk_many(dirs, progress, 0.05, 0.9);
+    let n = pairs.len().max(1);
+    for (i, (p, q)) in pairs.iter().enumerate() {
+        if i % 50 == 0 {
+            progress(&format!("Zpracovávám složky: {i} z {n}"), 0.9 + 0.09 * i as f32 / n as f32);
+        }
+        let k = ctx.ensure(p, q, true);
+        ctx.products.get_mut(&k).unwrap().listed = true;
+    }
+    let settings = dlc::Settings::load();
+    let mut products: Vec<ProductEntry> = ctx.products.into_values().collect();
+    for p in &mut products {
+        p.excluded = settings.is_excluded(&p.provider, &p.product);
+    }
+    let mut a = Analysis {
+        railworks: rw.to_path_buf(),
+        route: RouteInfo {
+            guid: String::new(),
+            dir: PathBuf::new(),
+            name: "Všechny složky v Assets".into(),
+            official: true,
+        },
+        routes: Vec::new(),
+        scope: Scope::Route { include_scenarios: false },
+        products,
+        route_files_scanned: 0,
+        blueprints_scanned: 0,
+        parse_errors: ctx.errors,
+        from_list: None,
+        overview: true,
+    };
+    a.sort();
+    progress("Přehled dokončen.", 1.0);
+    Ok(a)
+}
+
 /// Fáze 2: najde složky v Assets, projde objekty i jejich závislosti a soubory.
 #[allow(clippy::too_many_arguments)]
 pub fn resolve_refs(
@@ -1271,6 +1348,7 @@ pub fn resolve_refs(
         blueprints_scanned: scanned,
         parse_errors: errors,
         from_list,
+        overview: false,
     };
     let settings = dlc::Settings::load();
     for p in &mut a.products {
