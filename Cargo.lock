@@ -3379,7 +3379,7 @@ checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
 
 [[package]]
 name = "ts-objekty-export"
-version = "1.4.1"
+version = "1.5.0"
 dependencies = [
  "ed25519-dalek",
  "eframe",
@@ -3394,7 +3394,7 @@ dependencies = [
 
 [[package]]
 name = "ts-objekty-setup"
-version = "1.4.1"
+version = "1.5.0"
 dependencies = [
  "eframe",
  "mslnk",

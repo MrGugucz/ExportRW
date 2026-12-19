@@ -9,6 +9,36 @@ pub struct Release {
 
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "1.5.0",
+        date: "19. 12. 2026",
+        changes: &[
+            "Nahrání ZIPu od kamaráda do RailWorks (tlačítko „📦 Nahrát ZIP do RailWorks…“ nebo přetažení \
+             do okna). Nejdřív ukáže, co je nové a co už máte. Vaše soubory se bez zaškrtnutí nepřepíšou, \
+             přepsané se zálohují a celé nahrání jde vrátit tlačítkem ↶. Pak jde trať rovnou zkontrolovat.",
+            "Na kterých tratích se složka používá: pravým tlačítkem na složku nebo v jejím detailu \
+             (počítají se i scénáře).",
+            "Proč se složka kopíruje: u složky je vidět, který objekt z jiné složky ji potřebuje.",
+            "Placené DLC, které trati chybí, se ukáže zvlášť – kamarád ho poslat nemůže, jde jen koupit.",
+            "ZIP nebo seznam .json stačí přetáhnout myší do okna.",
+            "Anglické prostředí: jazyk podle Windows, přepíná se tlačítkem 🌐 vpravo nahoře.",
+            "Soubory v exportovaném ZIPu mají skutečné datum změny.",
+        ],
+        changes_en: &[
+            "Installing a friend's ZIP into RailWorks (the “📦 Install ZIP into RailWorks…” button or drag \
+             and drop into the window). It first shows what is new and what you already have. Your files \
+             aren't replaced unless you tick them, replaced files are backed up and the whole install can \
+             be undone with the ↶ button. Then you can check the route right away.",
+            "Which routes use a folder: right-click a folder or open its details (scenarios included).",
+            "Why a folder is copied: the folder shows which object from another folder needs it.",
+            "Paid DLC the route needs and you don't own is shown separately – a friend can't send it, it \
+             can only be bought.",
+            "A ZIP or a .json list can simply be dragged into the window.",
+            "English interface: the language follows Windows and can be switched with the 🌐 button in the \
+             top right.",
+            "Files in the exported ZIP have their real modification date.",
+        ],
+    },
+    Release {
         version: "1.4.1",
         date: "19. 12. 2026",
         changes: &[
