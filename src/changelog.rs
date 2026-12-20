@@ -9,6 +9,31 @@ pub struct Release {
 
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "1.5.1",
+        date: "20. 12. 2026",
+        changes: &[
+            "Textury země se kopírují celé. Dřív v exportu chyběly díly s koncovkou _A až _H, takže země \
+             mohla být u kamaráda bílá. Trať, které chybí zem, stačí vyexportovat a poslat znovu.",
+            "Hlásí se i chybějící modely, kabiny, průřezy a textury země, které program dřív přehlédl. \
+             Seznam chybějících tak může být o něco delší.",
+            "Vlastní seznam chybějících načtený na stejném PC už nenabízí objekty, které jsou i tady bez \
+             textur nebo modelu.",
+            "Složka s archivem .ap, ve které není žádný potřebný objekt, se už nekopíruje.",
+            "Najdou se i soubory, které mají v názvu mezeru před příponou.",
+        ],
+        changes_en: &[
+            "Ground textures are copied completely. Parts ending in _A to _H used to be missing from the \
+             export, so the ground could be white on a friend's PC. If a route is missing its ground, just \
+             export it and send it again.",
+            "Missing models, cabs, cross-sections and ground textures that the program used to overlook are \
+             now reported. The list of missing objects may be a little longer.",
+            "Loading your own missing list on the same PC no longer offers objects that lack textures or a \
+             model here too.",
+            "A folder with an .ap archive that contains none of the needed objects is no longer copied.",
+            "Files with a space before the extension in their name are found too.",
+        ],
+    },
+    Release {
         version: "1.5.0",
         date: "19. 12. 2026",
         changes: &[
