@@ -20,7 +20,7 @@ fn ext_lc(p: &Path) -> String {
     p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
 
-fn norm_path(s: &str) -> String {
+pub(crate) fn norm_path(s: &str) -> String {
     fix_mojibake(s).trim().replace('/', "\\").trim_start_matches('\\').to_lowercase()
 }
 
@@ -485,8 +485,9 @@ impl ProductEntry {
             Status::NotInstalled
         } else if self.blueprints.is_empty() && !self.listed {
             Status::Unused
-        } else if !self.listed && self.missing.len() == self.blueprints.len() && self.needed.is_empty() && !self.has_ap {
-            // složka existuje, ale žádný z použitých objektů v ní není
+        } else if !self.listed && self.missing.len() == self.blueprints.len() && self.needed.is_empty() {
+            // složka existuje, ale žádný z použitých objektů v ní není (ani v archivech .ap –
+            // ty by se jinak kopírovaly celé, i když z nich nic není potřeba)
             Status::NotInstalled
         } else if self.excluded {
             Status::Excluded

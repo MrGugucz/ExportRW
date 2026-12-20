@@ -355,18 +355,65 @@ pub fn analyze_list(
         name: if list.route_name.is_empty() { "seznam".into() } else { list.route_name.clone() },
         official: true, // trať samotnou v tomto režimu nikdy nepřikládáme
     };
-    crate::scan::resolve_refs(
-        rw,
-        route,
-        crate::scan::Scope::Route { include_scenarios: false },
-        list.to_refs(),
-        0,
-        Vec::new(),
-        rules,
-        wl,
-        progress,
-        Some(list.source()),
-    )
+    let run = |refs: RefSet| {
+        crate::scan::resolve_refs(
+            rw,
+            route.clone(),
+            crate::scan::Scope::Route { include_scenarios: false },
+            refs,
+            0,
+            Vec::new(),
+            rules,
+            wl,
+            progress,
+            Some(list.source()),
+        )
+    };
+    let first = run(list.to_refs())?;
+    // Objekty, kterým na PC 1 chyběla textura nebo model, mají smysl jen tehdy, když jsou
+    // tady celé. Jsou-li i tady neúplné (typicky vlastní seznam načtený na stejném PC),
+    // nepřenáší se – ani s tím, co potřebují – a zůstanou mezi chybějícími.
+    let broken = broken_here(list, &first);
+    if broken.is_empty() {
+        return Ok(first);
+    }
+    let mut refs = RefSet::default();
+    for i in &list.items {
+        let k = crate::scan::key(&i.provider, &i.product);
+        // složka zůstane v analýze, i kdyby z ní nezbyl žádný objekt
+        refs.add(&i.provider, &i.product, None);
+        for b in &i.blueprints {
+            if !broken.contains(&(k.clone(), crate::scan::norm_path(b))) {
+                refs.add(&i.provider, &i.product, Some(b));
+            }
+        }
+    }
+    let mut a = run(refs)?;
+    for p in &mut a.products {
+        let k = crate::scan::key(&p.provider, &p.product);
+        for (_, bp) in broken.iter().filter(|(bk, _)| *bk == k) {
+            if p.blueprints.insert(bp.clone()) {
+                p.missing.push(bp.clone());
+            }
+        }
+    }
+    Ok(a)
+}
+
+/// Objekty, které seznam vede jako neúplné a které jsou neúplné (nebo chybí) i tady.
+fn broken_here(list: &MissingList, a: &Analysis) -> std::collections::HashSet<(crate::scan::Key, String)> {
+    let mut out = std::collections::HashSet::new();
+    for i in &list.items {
+        let k = crate::scan::key(&i.provider, &i.product);
+        let Some(p) = a.products.iter().find(|p| crate::scan::key(&p.provider, &p.product) == k) else { continue };
+        for b in &i.incomplete {
+            let n = crate::scan::norm_path(b);
+            if p.missing.contains(&n) || p.incomplete.contains_key(&n) {
+                out.insert((k.clone(), n));
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -401,6 +448,67 @@ mod tests {
         assert!(t.contains("Assets\\CS_addon\\Slozka_0 (3 objekty)"));
         assert!(t.contains("    scenery\\objekt_2.xml"));
         assert!(!t.contains("dalších"));
+    }
+
+    fn blueprint(geometry: &str, child: Option<&str>) -> String {
+        let child = child
+            .map(|c| format!("<Children><cBlueprintID><Provider>TestTvurce</Provider><Product>Balik</Product><BlueprintID>{c}</BlueprintID></cBlueprintID></Children>"))
+            .unwrap_or_default();
+        format!("<?xml version=\"1.0\" encoding=\"utf-8\"?><cBlueprintLoader><Blueprint><cSceneryBlueprint><Name>x</Name><GeometryID>TestTvurce\\Balik\\{geometry}</GeometryID>{child}</cSceneryBlueprint></Blueprint></cBlueprintLoader>")
+    }
+
+    /// Vlastní seznam načtený na stejném PC: objekt bez modelu se nenabídne (ani s tím,
+    /// co potřebuje), úplný objekt ano a složka jen s archivem .ap se nekopíruje.
+    #[test]
+    fn incomplete_here_is_not_offered() {
+        use std::fs;
+        let rw = std::env::temp_dir().join(format!("exportrw_list_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&rw);
+        let d = rw.join("Assets").join("TestTvurce").join("Balik");
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("rozbity.xml"), blueprint("rozbity.igs", Some("zavislost.xml"))).unwrap();
+        fs::write(d.join("zavislost.xml"), blueprint("zavislost.igs", None)).unwrap();
+        fs::write(d.join("zavislost.igs"), b"model").unwrap();
+        fs::write(d.join("cely.xml"), blueprint("cely.igs", None)).unwrap();
+        fs::write(d.join("cely.igs"), b"model").unwrap();
+        let ap_dir = rw.join("Assets").join("TestTvurce").join("Archiv");
+        fs::create_dir_all(&ap_dir).unwrap();
+        {
+            let mut z = zip::ZipWriter::new(fs::File::create(ap_dir.join("data.ap")).unwrap());
+            z.start_file("jiny.xml", zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut z, b"<x/>").unwrap();
+            z.finish().unwrap();
+        }
+        let item = |product: &str, bps: &[&str], inc: &[&str]| ListItem {
+            provider: "TestTvurce".into(),
+            product: product.into(),
+            folder_missing: false,
+            blueprints: bps.iter().map(|s| s.to_string()).collect(),
+            incomplete: inc.iter().map(|s| s.to_string()).collect(),
+        };
+        let mut list = sample(0, 0);
+        list.items = vec![
+            item("Balik", &["rozbity.xml", "cely.xml"], &["rozbity.xml"]),
+            item("Archiv", &["chybi.xml"], &[]),
+        ];
+        let rules = crate::dlc::Settings::default().rules();
+        let wl = crate::dlc::Whitelist::default();
+        let a = analyze_list(&rw, &list, &rules, &wl, &|_, _| {}).unwrap();
+        let get = |q: &str| a.products.iter().find(|p| p.product == q).unwrap();
+
+        let b = get("Balik");
+        assert_eq!(b.status(), Status::Copy);
+        assert!(b.missing.contains(&"rozbity.xml".to_string()));
+        assert!(!b.blueprints.contains("zavislost.xml"), "závislost rozbitého objektu se nepřibalí");
+        assert!(b.needed.keys().any(|f| f == "cely.igs"));
+        assert!(!b.needed.keys().any(|f| f.starts_with("zavislost")));
+        assert_eq!(get("Archiv").status(), Status::NotInstalled, ".ap bez potřebného objektu");
+
+        // jen rozbitý objekt -> nic ke kopírování
+        list.items = vec![item("Balik", &["rozbity.xml"], &["rozbity.xml"])];
+        let a = analyze_list(&rw, &list, &rules, &wl, &|_, _| {}).unwrap();
+        assert_eq!(a.products.iter().find(|p| p.product == "Balik").unwrap().status(), Status::NotInstalled);
+        fs::remove_dir_all(&rw).unwrap();
     }
 
     #[test]
