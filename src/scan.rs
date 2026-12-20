@@ -235,7 +235,8 @@ struct Collector<'a> {
     prov: String,
     prod: String,
     out: &'a mut RefSet,
-    paths: Option<&'a mut Vec<String>>,
+    /// (název pole, text)
+    paths: Option<&'a mut Vec<(String, String)>>,
 }
 
 impl Visitor for Collector<'_> {
@@ -256,7 +257,7 @@ impl Visitor for Collector<'_> {
             _ => {
                 if let Some(p) = self.paths.as_mut() {
                     if looks_like_path(t) {
-                        p.push(t.to_string());
+                        p.push((name.to_string(), t.to_string()));
                     }
                 }
             }
@@ -269,7 +270,7 @@ pub fn parse_refs(
     def_prov: &str,
     def_prod: &str,
     out: &mut RefSet,
-    paths: Option<&mut Vec<String>>,
+    paths: Option<&mut Vec<(String, String)>>,
 ) -> Result<(), String> {
     let mut c = Collector {
         def_prov: def_prov.into(),
@@ -587,6 +588,30 @@ fn required_dep(source: &str, raw: &str) -> bool {
     }
 }
 
+/// Pole s texturou povrchu země (`BaseTextureName`, `BaseWinterTextureName`…).
+fn is_terrain_texture(field: &str) -> bool {
+    field.starts_with("Base") && field.ends_with("TextureName")
+}
+
+/// Pole blueprintu, bez jejichž souboru objekt nebude ve hře v pořádku -> přípony, které
+/// hra potřebuje. V `.bin` odkazy příponu nemají, takže se to podle textu poznat nedá.
+fn required_exts(field: &str) -> Option<&'static [&'static str]> {
+    match field {
+        "GeometryID" | "InteriorGeometryID" => Some(&["geopcdx"]),
+        "CrossSectionID" | "CrossSectionCapID" => Some(&["xsec"]),
+        f if is_terrain_texture(f) => Some(&["tgpcdx"]),
+        _ => None,
+    }
+}
+
+/// Textura země může být rozdělená na díly „název_A“ až „název_H“ (hra je střídá, aby se
+/// povrch neopakoval). Blueprint uvádí jen „název“.
+fn terrain_tiles(raw: &str) -> impl Iterator<Item = String> + '_ {
+    let (stem, ext) = split_ext(raw);
+    let stem = if PATH_EXTS.contains(&ext.to_lowercase().as_str()) { stem } else { raw };
+    ('a'..='h').map(move |c| format!("{stem}_{c}"))
+}
+
 struct Ctx<'a> {
     assets: PathBuf,
     /// provider lc -> (skutečný název, produkt lc -> skutečný název)
@@ -718,6 +743,11 @@ impl<'a> Ctx<'a> {
             }
             found = true;
             let full = if prefix.is_empty() { n } else { format!("{prefix}\\{n}") };
+            // mezera před příponou (`model .GeoPcDx`) – v odkazech se ořezává
+            let (stem, ext) = split_ext(&full);
+            if stem.ends_with(' ') {
+                map.insert(format!("{}.{ext}", stem.trim_end()), (ap.to_path_buf(), i));
+            }
             map.insert(full, (ap.to_path_buf(), i));
         }
         found
@@ -804,7 +834,7 @@ impl<'a> Ctx<'a> {
                     self.index_ap(k, f, parent_of(&lc), None);
                 }
                 let (stem, _) = split_ext(&lc);
-                idx.stems.entry(stem.to_string()).or_default().push(lc.clone());
+                idx.stems.entry(stem.trim_end().to_string()).or_default().push(lc.clone());
                 idx.files.insert(lc, (rel, size));
             }
             self.files.insert(k.clone(), idx);
@@ -862,7 +892,7 @@ impl<'a> Ctx<'a> {
         if let Some((rel, s)) = idx.files.get(lc_rel) {
             add.push((rel.clone(), *s));
         }
-        if let Some(sib) = idx.stems.get(stem) {
+        if let Some(sib) = idx.stems.get(stem.trim_end()) {
             for lc in sib {
                 if let Some((rel, s)) = idx.files.get(lc) {
                     add.push((rel.clone(), *s));
@@ -896,9 +926,9 @@ impl<'a> Ctx<'a> {
         found
     }
 
-    /// Najde soubor, na který ukazuje textová hodnota (relativně ke složce souboru,
+    /// Cesty, na které může ukazovat textová hodnota (relativně ke složce souboru,
     /// k produktu nebo k Assets).
-    fn resolve(&mut self, k: &Key, base_dir: &str, raw: &str) -> Vec<(Key, String)> {
+    fn candidates(&mut self, k: &Key, base_dir: &str, raw: &str) -> Vec<(Key, String)> {
         let s = clean_ref(raw);
         if s.is_empty() {
             return Vec::new();
@@ -937,13 +967,28 @@ impl<'a> Ctx<'a> {
                 }
             }
         }
-        for (kk, rel) in cands {
+        cands
+    }
+
+    /// Najde soubor, na který ukazuje textová hodnota.
+    fn resolve(&mut self, k: &Key, base_dir: &str, raw: &str) -> Vec<(Key, String)> {
+        for (kk, rel) in self.candidates(k, base_dir, raw) {
             let hits = self.lookup(&kk, &rel);
             if !hits.is_empty() {
                 return hits.into_iter().map(|h| (kk.clone(), h)).collect();
             }
         }
         Vec::new()
+    }
+
+    /// Leží odkazovaný soubor v archivu .ap? (Ten se kopíruje celý, takže soubor nechybí.)
+    fn in_ap(&mut self, k: &Key, base_dir: &str, raw: &str, exts: &[&str]) -> bool {
+        self.candidates(k, base_dir, raw).into_iter().any(|(kk, rel)| {
+            let Some(map) = self.ap_entries.get(&kk) else { return false };
+            let (stem, ext) = split_ext(&rel);
+            let stem = if PATH_EXTS.contains(&ext) { stem } else { rel.as_str() };
+            map.contains_key(&rel) || exts.iter().any(|e| map.contains_key(&format!("{stem}.{e}")))
+        })
     }
 
     /// Zpracuje obsah souboru: odkazy na blueprinty + cesty k dalším souborům.
@@ -976,9 +1021,28 @@ impl<'a> Ctx<'a> {
                 }
             }
         }
-        for p in paths {
-            let hits = self.resolve(k, base_dir, &p);
-            if hits.is_empty() && required_dep(label, &p) && !self.points_to_dlc(&p) {
+        for (field, p) in paths {
+            let mut hits = self.resolve(k, base_dir, &p);
+            let mut names = vec![p.clone()];
+            if is_terrain_texture(&field) {
+                for tile in terrain_tiles(&p) {
+                    hits.extend(self.resolve(k, base_dir, &tile));
+                    names.push(tile);
+                }
+            }
+            // Jen u objektu, který čte hra. Vedlejší zdrojový .xml (stejné jméno jako .bin) může
+            // mít staré odkazy.
+            let wanted = if report { required_exts(&field) } else { None };
+            let lacking = match wanted {
+                // stejnojmenný soubor jiného typu (např. blueprint vedle modelu) nestačí
+                Some(exts) => {
+                    !clean_ref(&p).rsplit('\\').next().unwrap_or("").is_empty()
+                        && !hits.iter().any(|(_, h)| exts.contains(&split_ext(h).1))
+                }
+                None => hits.is_empty() && required_dep(label, &p),
+            };
+            let exts = wanted.unwrap_or(&["tgpcdx", "geopcdx", "xsec"]);
+            if lacking && !self.points_to_dlc(&p) && !names.iter().any(|n| self.in_ap(k, base_dir, n, exts)) {
                 let e = self.products.get_mut(&origin.0).unwrap();
                 let list = e.incomplete.entry(origin.1.clone()).or_default();
                 let p = clean_ref(&p);
@@ -1552,6 +1616,90 @@ mod tests {
         assert!(!required_dep("loko.bin", "Brzdic DAKO BP ([/])"));
         // geometrie z blueprintu ano
         assert!(required_dep("obj.bin", "Juraj\\Tunely\\portal\\portal.igs"));
+    }
+
+    #[test]
+    fn terrain_texture_tiles() {
+        assert!(is_terrain_texture("BaseTextureName") && is_terrain_texture("BaseWinterTextureName"));
+        assert!(!is_terrain_texture("TextureID") && !is_terrain_texture("BaseName"));
+        let t: Vec<String> = terrain_tiles("A\\B\\Trava.ace").collect();
+        assert_eq!((t.len(), t[0].as_str(), t[7].as_str()), (8, "A\\B\\Trava_a", "A\\B\\Trava_h"));
+        assert_eq!(terrain_tiles("A\\B\\Trava").next().unwrap(), "A\\B\\Trava_a");
+    }
+
+    /// Odkazy bez přípony (jako v `.bin`): díly textury země se zkopírují a chybějící
+    /// model, průřez nebo textura země se nahlásí.
+    #[test]
+    fn terrain_and_missing_files() {
+        let rw = std::env::temp_dir().join(format!("exportrw_scan_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&rw);
+        let d = rw.join("Assets").join("TestTvurce").join("Zem");
+        fs::create_dir_all(d.join("Grass")).unwrap();
+        let bp = |name: &str, fields: &[(&str, &str)]| {
+            let body: String = fields.iter().map(|(f, v)| format!("<{f}>TestTvurce\\Zem\\{v}</{f}>")).collect();
+            fs::write(d.join(name), format!("<cBlueprintLoader><Blueprint>{body}</Blueprint></cBlueprintLoader>")).unwrap();
+        };
+        for f in ["Trava.TgPcDx", "Trava_A.TgPcDx", "Trava_H.TgPcDx", "Jen_A.TgPcDx", "Jina.TgPcDx"] {
+            fs::write(d.join("Grass").join(f), b"x").unwrap();
+        }
+        fs::write(d.join("model.GeoPcDx"), b"x").unwrap();
+        bp("teren.xml", &[("BaseTextureName", "Grass\\Trava"), ("BaseWinterTextureName", "Grass\\Jen")]);
+        bp("teren_vadny.xml", &[("BaseTextureName", "Grass\\Neni")]);
+        bp("dobry.xml", &[("GeometryID", "model"), ("CollisionGeometryID", "neni")]);
+        // vedle leží bez_modelu.xml – stejné jméno, ale model to není
+        bp("bez_modelu.xml", &[("GeometryID", "bez_modelu")]);
+        bp("bez_prurezu.xml", &[("CrossSectionID", "neni")]);
+        // .bin je v pořádku, vedlejší zdrojový .xml má starý odkaz – nic se nehlásí
+        bp("dvojice.bin", &[("GeometryID", "dvojice")]);
+        bp("dvojice.xml", &[("GeometryID", "stary")]);
+        fs::write(d.join("dvojice.GeoPcDx"), b"x").unwrap();
+        // mezera před příponou modelu (volně i v archivu)
+        bp("s_mezerou.xml", &[("GeometryID", "mezera ")]);
+        fs::write(d.join("mezera .GeoPcDx"), b"x").unwrap();
+        bp("v_archivu_mezera.xml", &[("GeometryID", "zabaleny2 ")]);
+        // model v archivu .ap nechybí
+        bp("v_archivu.xml", &[("GeometryID", "zabaleny")]);
+        {
+            let mut z = zip::ZipWriter::new(File::create(d.join("data.ap")).unwrap());
+            for f in ["zabaleny.GeoPcDx", "zabaleny2 .GeoPcDx"] {
+                z.start_file(f, zip::write::SimpleFileOptions::default()).unwrap();
+            }
+            z.finish().unwrap();
+        }
+        let mut refs = RefSet::default();
+        for b in ["teren", "teren_vadny", "dobry", "bez_modelu", "bez_prurezu", "v_archivu", "dvojice", "s_mezerou", "v_archivu_mezera"] {
+            refs.add("TestTvurce", "Zem", Some(&format!("{b}.xml")));
+        }
+        let route = RouteInfo { guid: String::new(), dir: PathBuf::new(), name: "Test".into(), official: true };
+        let a = resolve_refs(
+            &rw,
+            route,
+            Scope::Route { include_scenarios: false },
+            refs,
+            0,
+            Vec::new(),
+            &dlc::Settings::default().rules(),
+            &Whitelist::default(),
+            &|_, _| {},
+            None,
+        )
+        .unwrap();
+        let p = &a.products[0];
+        let needed: Vec<String> = p.needed.keys().map(|s| s.to_lowercase()).collect();
+        for f in [
+            "grass\\trava.tgpcdx",
+            "grass\\trava_a.tgpcdx",
+            "grass\\trava_h.tgpcdx",
+            "grass\\jen_a.tgpcdx",
+            "mezera .geopcdx",
+        ] {
+            assert!(needed.contains(&f.to_string()), "chybí {f}");
+        }
+        assert!(!needed.contains(&"grass\\jina.tgpcdx".to_string()));
+        let inc: Vec<&str> = p.incomplete.keys().map(|s| s.as_str()).collect();
+        assert_eq!(inc, ["bez_modelu.xml", "bez_prurezu.xml", "teren_vadny.xml"]);
+        assert!(p.missing.is_empty());
+        fs::remove_dir_all(&rw).unwrap();
     }
 
     #[test]
